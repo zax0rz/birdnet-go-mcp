@@ -7,12 +7,12 @@
     "url": "https://github.com/zax0rz/birdnet-go-mcp",
     "source": "github"
   },
-  "version": "1.1.2",
+  "version": "1.1.3",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "birdnet-go-mcp",
-      "version": "1.1.2",
+      "version": "1.1.3",
       "transport": {
         "type": "stdio"
       },
@@ -51,7 +51,7 @@
     },
     {
       "registryType": "oci",
-      "identifier": "ghcr.io/zax0rz/birdnet-go-mcp:1.1.2",
+      "identifier": "ghcr.io/zax0rz/birdnet-go-mcp:1.1.3",
       "transport": {
         "type": "stdio"
       },
