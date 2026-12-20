@@ -31,14 +31,6 @@ jobs:
         with:
           node-version: '22'
 
-      - name: Build web frontend (if present)
-        run: |
-          if [ -f web/package.json ]; then
-            cd web && npm ci && npm run build
-          else
-            echo "web/package.json not found; skipping web build."
-          fi
-
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
