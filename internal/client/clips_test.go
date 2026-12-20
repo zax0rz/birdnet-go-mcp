@@ -37,6 +37,18 @@ func TestResolveClipURL(t *testing.T) {
 			detectionDate: "2026-08-29",
 			expected:      "",
 		},
+		{
+			name:          "rejects malformed detection date",
+			clipName:      "bluebird_custom.wav",
+			detectionDate: "2026-../../other?k=v#",
+			expected:      "",
+		},
+		{
+			name:          "rejects out of range month",
+			clipName:      "bluebird_custom.wav",
+			detectionDate: "2026-13-01",
+			expected:      "",
+		},
 	}
 
 	for _, tt := range tests {

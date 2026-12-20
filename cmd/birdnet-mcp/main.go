@@ -9,11 +9,13 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -32,6 +34,29 @@ var (
 	date    = "unknown"
 	builtBy = "source"
 )
+
+func sanitizeTerminal(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	inEscape := false
+	for _, r := range s {
+		if inEscape {
+			if (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+				inEscape = false
+			}
+			continue
+		}
+		if r == 0x1b {
+			inEscape = true
+			continue
+		}
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+	}
+	return b.String()
+}
 
 func isTerminal(f *os.File) bool {
 	stat, err := f.Stat()
@@ -229,15 +254,24 @@ func handleServe(args []string) {
 		mux := http.NewServeMux()
 		mux.Handle("/mcp", server.NewStreamableHTTPHandler(mcpSrv))
 		mux.Handle("/sse", server.NewSSEHandler(mcpSrv))
-		mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) {
+		mux.HandleFunc("/healthz", func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet && r.Method != http.MethodHead {
+				w.Header().Set("Allow", "GET, HEAD")
+				http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
-			_, _ = w.Write([]byte("ok\n"))
+			if r.Method == http.MethodGet {
+				_, _ = w.Write([]byte("ok\n"))
+			}
 		})
 
+		cop := http.NewCrossOriginProtection()
 		httpSrv := &http.Server{
 			Addr:              addr,
-			Handler:           mux,
+			Handler:           cop.Handler(mux),
 			ReadHeaderTimeout: 10 * time.Second,
+			IdleTimeout:       60 * time.Second,
 		}
 
 		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -405,11 +439,13 @@ func handleUpdate(args []string) {
 			fmt.Fprintf(os.Stderr, "❌ Update check failed: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("Current version: %s\n", res.CurrentVersion)
-		fmt.Printf("Latest version:  %s\n", res.LatestVersion)
-		fmt.Printf("Install method:  %s\n", res.InstallMethod)
+		fmt.Printf("Current version: %s\n", sanitizeTerminal(res.CurrentVersion))
+		fmt.Printf("Latest version:  %s\n", sanitizeTerminal(res.LatestVersion))
+		fmt.Printf("Install method:  %s\n", sanitizeTerminal(string(res.InstallMethod)))
 		if res.UpdateAvailable {
-			fmt.Printf("Release URL:     %s\n", res.ReleaseURL)
+			if res.ReleaseURL != "" {
+				fmt.Printf("Release URL:     %s\n", sanitizeTerminal(res.ReleaseURL))
+			}
 			if res.InstallMethod.IsManaged() {
 				fmt.Printf("\nUpdate available! Run:\n  %s\n", res.UpgradeCommand)
 			} else {
@@ -499,17 +535,24 @@ func handleStatus(args []string) {
 			healthStr = "🔴 UNHEALTHY"
 		}
 		thru := fmt.Sprintf("%.1f KB/s", s.BytesPerSecond/1024.0)
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", s.Name, s.Type, healthStr, s.ProcessState, thru, s.LastDataReceived)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
+			sanitizeTerminal(s.Name),
+			sanitizeTerminal(s.Type),
+			healthStr,
+			sanitizeTerminal(s.ProcessState),
+			thru,
+			sanitizeTerminal(s.LastDataReceived),
+		)
 	}
 	w.Flush()
 
 	if diag.System != nil {
 		fmt.Println("\n=== DETECTOR HOST ===")
-		fmt.Printf("Host:         %s (%s, %s)\n", diag.System.Hostname, diag.System.OSDisplay, diag.System.Architecture)
-		fmt.Printf("CPU:          %s (%d cores)\n", diag.System.CPUModel, diag.System.NumCPU)
+		fmt.Printf("Host:         %s (%s, %s)\n", sanitizeTerminal(diag.System.Hostname), sanitizeTerminal(diag.System.OSDisplay), sanitizeTerminal(diag.System.Architecture))
+		fmt.Printf("CPU:          %s (%d cores)\n", sanitizeTerminal(diag.System.CPUModel), diag.System.NumCPU)
 		fmt.Printf("Uptime:       %s (Host) | %s (BirdNET-Go)\n", formatDuration(diag.System.UptimeSeconds), formatDuration(diag.System.AppUptimeSeconds))
-		fmt.Printf("Kernel:       %s\n", diag.System.KernelVersion)
-		fmt.Printf("Environment:  %s\n", diag.System.Environment)
+		fmt.Printf("Kernel:       %s\n", sanitizeTerminal(diag.System.KernelVersion))
+		fmt.Printf("Environment:  %s\n", sanitizeTerminal(diag.System.Environment))
 	}
 
 	fmt.Println("\n=== CLIPS SERVER ===")
@@ -560,7 +603,15 @@ func handleRecent(args []string) {
 		}
 		confStr := fmt.Sprintf("%.0f%%", d.Confidence*100)
 		fmt.Fprintf(w, "#%d\t%s %s\t%s\t%s\t%s\t%s\t%s\n",
-			d.ID, d.Date, d.Time, d.SpeciesCode, d.CommonName, confStr, newFlag, d.ClipURL)
+			d.ID,
+			sanitizeTerminal(d.Date),
+			sanitizeTerminal(d.Time),
+			sanitizeTerminal(d.SpeciesCode),
+			sanitizeTerminal(d.CommonName),
+			confStr,
+			newFlag,
+			sanitizeTerminal(d.ClipURL),
+		)
 	}
 	w.Flush()
 }
@@ -587,7 +638,14 @@ func handleSummary(args []string) {
 	fmt.Fprintln(w, "RANK\tCOMMON NAME\tSCIENTIFIC NAME\tCOUNT\tAVG CONF\tMAX CONF\tLAST HEARD")
 	for i, s := range summary {
 		fmt.Fprintf(w, "#%d\t%s\t%s\t%d\t%.0f%%\t%.0f%%\t%s\n",
-			i+1, s.CommonName, s.ScientificName, s.Count, s.AvgConfidence*100, s.MaxConfidence*100, s.LastHeard)
+			i+1,
+			sanitizeTerminal(s.CommonName),
+			sanitizeTerminal(s.ScientificName),
+			s.Count,
+			s.AvgConfidence*100,
+			s.MaxConfidence*100,
+			sanitizeTerminal(s.LastHeard),
+		)
 	}
 	w.Flush()
 }
@@ -613,7 +671,11 @@ func handleArrivals(args []string) {
 	w := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
 	fmt.Fprintln(w, "SPECIES\tSCIENTIFIC NAME\tFIRST RECORDED")
 	for _, a := range arrivals {
-		fmt.Fprintf(w, "%s\t%s\t%s\n", a.CommonName, a.ScientificName, a.FirstHeardDate)
+		fmt.Fprintf(w, "%s\t%s\t%s\n",
+			sanitizeTerminal(a.CommonName),
+			sanitizeTerminal(a.ScientificName),
+			sanitizeTerminal(a.FirstHeardDate),
+		)
 	}
 	w.Flush()
 }
@@ -642,11 +704,20 @@ func handleClip(args []string) {
 	fmt.Printf("LAN URL:   %s\n", resolvedURL)
 
 	if *download {
-		targetFile := *outPath
+		targetFile := strings.TrimSpace(*outPath)
 		if targetFile == "" {
-			targetFile = clipName
+			clean := strings.TrimSpace(filepath.Base(clipName))
+			if clean == "" || clean == "." || clean == ".." || strings.Contains(clean, "..") || strings.ContainsAny(clean, `/\`) {
+				fmt.Fprintf(os.Stderr, "❌ Invalid clip filename: %s\n", sanitizeTerminal(clipName))
+				os.Exit(1)
+			}
+			targetFile = clean
 		}
-		fmt.Printf("Downloading to %s...\n", targetFile)
+		if info, err := os.Lstat(targetFile); err == nil && info.Mode()&os.ModeSymlink != 0 {
+			fmt.Fprintf(os.Stderr, "❌ Refusing to write to symlink: %s\n", sanitizeTerminal(targetFile))
+			os.Exit(1)
+		}
+		fmt.Printf("Downloading to %s...\n", sanitizeTerminal(targetFile))
 		data, err := apiClient.DownloadClip(context.Background(), clipName, "", 10*1024*1024)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "❌ Download failed: %v\n", err)
@@ -656,7 +727,7 @@ func handleClip(args []string) {
 			fmt.Fprintf(os.Stderr, "❌ Saving file failed: %v\n", err)
 			os.Exit(1)
 		}
-		fmt.Printf("✅ Saved %d bytes to %s\n", len(data), targetFile)
+		fmt.Printf("✅ Saved %d bytes to %s\n", len(data), sanitizeTerminal(targetFile))
 	}
 }
 

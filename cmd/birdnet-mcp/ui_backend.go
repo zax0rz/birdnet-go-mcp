@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -48,6 +49,30 @@ func (b *cliUIBackend) GetConfig(_ context.Context) (ui.Config, error) {
 	return configToUI(cfg), nil
 }
 
+func sameURLOrigin(a, b string) bool {
+	ua, err1 := url.Parse(strings.TrimSpace(a))
+	ub, err2 := url.Parse(strings.TrimSpace(b))
+	if err1 != nil || err2 != nil || ua.Scheme == "" || ub.Scheme == "" {
+		return false
+	}
+	portOf := func(u *url.URL) string {
+		if p := u.Port(); p != "" {
+			return p
+		}
+		switch strings.ToLower(u.Scheme) {
+		case "https":
+			return "443"
+		case "http":
+			return "80"
+		default:
+			return ""
+		}
+	}
+	return strings.EqualFold(ua.Scheme, ub.Scheme) &&
+		strings.EqualFold(ua.Hostname(), ub.Hostname()) &&
+		portOf(ua) == portOf(ub)
+}
+
 func (b *cliUIBackend) SaveConfig(_ context.Context, in ui.Config) (ui.Config, error) {
 	existing, err := config.Load()
 	if err != nil {
@@ -62,6 +87,8 @@ func (b *cliUIBackend) SaveConfig(_ context.Context, in ui.Config) (ui.Config, e
 		UIPort:                existing.UIPort,
 	}
 
+	canReuseSecrets := sameURLOrigin(next.BirdNETURL, existing.BirdNETURL)
+
 	switch in.AuthMode {
 	case "basic":
 		next.Username = strings.TrimSpace(in.Username)
@@ -69,7 +96,7 @@ func (b *cliUIBackend) SaveConfig(_ context.Context, in ui.Config) (ui.Config, e
 			next.Password = ""
 		} else if in.Password != "" {
 			next.Password = in.Password
-		} else {
+		} else if canReuseSecrets {
 			next.Password = existing.Password
 		}
 		next.AuthToken = ""
@@ -80,7 +107,7 @@ func (b *cliUIBackend) SaveConfig(_ context.Context, in ui.Config) (ui.Config, e
 			next.AuthToken = ""
 		} else if in.Token != "" {
 			next.AuthToken = in.Token
-		} else {
+		} else if canReuseSecrets {
 			next.AuthToken = existing.AuthToken
 		}
 	default:
@@ -101,17 +128,18 @@ func buildClientFromUIConfig(in ui.Config, existing *config.Config) *client.Bird
 		timeout = 5 * time.Second
 	}
 	c := client.NewClient(in.BirdNETURL, in.ClipsURL, timeout)
+	canReuseSecrets := existing != nil && sameURLOrigin(in.BirdNETURL, existing.BirdNETURL)
 	switch in.AuthMode {
 	case "basic":
 		pass := in.Password
-		if pass == "" && !in.ClearPassword && existing != nil {
+		if pass == "" && !in.ClearPassword && canReuseSecrets {
 			pass = existing.Password
 		}
 		c.SetAuth(in.Username, pass)
 		c.SetToken("")
 	case "bearer":
 		tok := in.Token
-		if tok == "" && !in.ClearToken && existing != nil {
+		if tok == "" && !in.ClearToken && canReuseSecrets {
 			tok = existing.AuthToken
 		}
 		c.SetAuth("", "")
@@ -231,6 +259,7 @@ func harnessMeta(id string) (desc, transport, snippetFmt, secondaryLabel string)
 
 func (b *cliUIBackend) ListHarnesses(_ context.Context, mode string) ([]ui.HarnessInfo, error) {
 	opts := harnessOptionsFromConfig(mode)
+	opts.RedactSecrets = true
 	targets := harness.List(opts)
 	out := make([]ui.HarnessInfo, 0, len(targets))
 	for _, t := range targets {

@@ -14,6 +14,12 @@ import (
 	"time"
 )
 
+const (
+	maxAPIResponseBytes int64 = 5 * 1024 * 1024
+	maxErrorBodyBytes         = 512
+	maxRedirectHops           = 5
+)
+
 type httpStatusError struct {
 	endpoint   string
 	statusCode int
@@ -74,7 +80,8 @@ func NewClient(baseURL, clipsBaseURL string, timeout time.Duration) *BirdNETClie
 		password:     os.Getenv("BIRDNET_PASSWORD"),
 		authToken:    os.Getenv("BIRDNET_AUTH_TOKEN"),
 		httpClient: &http.Client{
-			Timeout: timeout,
+			Timeout:       timeout,
+			CheckRedirect: checkSameOriginRedirect,
 		},
 	}
 }
@@ -100,6 +107,74 @@ func (c *BirdNETClient) GetClipsBaseURL() string {
 	return c.clipsBaseURL
 }
 
+func checkSameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= maxRedirectHops {
+		return errors.New("stopped after too many redirects")
+	}
+	if len(via) == 0 {
+		return nil
+	}
+	orig := via[0].URL
+	if !sameOriginURL(orig, req.URL) {
+		return errors.New("refusing cross-origin redirect")
+	}
+	return nil
+}
+
+func sameOriginURL(a, b *url.URL) bool {
+	if a == nil || b == nil {
+		return false
+	}
+	return strings.EqualFold(a.Scheme, b.Scheme) &&
+		strings.EqualFold(a.Hostname(), b.Hostname()) &&
+		effectivePort(a) == effectivePort(b)
+}
+
+func effectivePort(u *url.URL) string {
+	if p := u.Port(); p != "" {
+		return p
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "https":
+		return "443"
+	case "http":
+		return "80"
+	default:
+		return ""
+	}
+}
+
+func (c *BirdNETClient) clipsSameOrigin() bool {
+	base, err1 := url.Parse(c.baseURL)
+	clips, err2 := url.Parse(c.clipsBaseURL)
+	if err1 != nil || err2 != nil {
+		return false
+	}
+	return sameOriginURL(base, clips)
+}
+
+func sanitizeStreamURL(raw string) string {
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if u.User != nil {
+		u.User = nil
+	}
+	return u.String()
+}
+
+func truncateErrorBody(b []byte) string {
+	s := strings.TrimSpace(string(b))
+	if len(s) > maxErrorBodyBytes {
+		return s[:maxErrorBodyBytes] + "..."
+	}
+	return s
+}
+
 func (c *BirdNETClient) applyAuth(req *http.Request) {
 	if c.authToken != "" {
 		req.Header.Set("Authorization", "Bearer "+c.authToken)
@@ -117,7 +192,9 @@ func (c *BirdNETClient) get(ctx context.Context, endpoint string) ([]byte, error
 
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "birdnet-go-mcp/1.0")
-	c.applyAuth(req)
+	if c.clipsSameOrigin() {
+		c.applyAuth(req)
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -125,16 +202,20 @@ func (c *BirdNETClient) get(ctx context.Context, endpoint string) ([]byte, error
 	}
 	defer resp.Body.Close()
 
-	body, err := io.ReadAll(resp.Body)
+	limited := io.LimitReader(resp.Body, maxAPIResponseBytes+1)
+	body, err := io.ReadAll(limited)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+	if int64(len(body)) > maxAPIResponseBytes {
+		return nil, fmt.Errorf("response body from %s exceeds size limit of %d bytes", endpoint, maxAPIResponseBytes)
 	}
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, &httpStatusError{
 			endpoint:   endpoint,
 			statusCode: resp.StatusCode,
-			body:       strings.TrimSpace(string(body)),
+			body:       truncateErrorBody(body),
 		}
 	}
 
@@ -157,7 +238,9 @@ func (c *BirdNETClient) DownloadClip(ctx context.Context, clipName, detectionDat
 		return nil, fmt.Errorf("failed to create clip download request: %w", err)
 	}
 	req.Header.Set("User-Agent", "birdnet-go-mcp/1.0")
-	c.applyAuth(req)
+	if c.clipsSameOrigin() {
+		c.applyAuth(req)
+	}
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -340,6 +423,9 @@ func (c *BirdNETClient) GetStreamHealth(ctx context.Context) ([]StreamHealthItem
 	if err := json.Unmarshal(data, &items); err != nil {
 		return nil, fmt.Errorf("failed to parse stream health json: %w", err)
 	}
+	for i := range items {
+		items[i].URL = sanitizeStreamURL(items[i].URL)
+	}
 
 	return items, nil
 }
@@ -497,7 +583,7 @@ func (c *BirdNETClient) probeClipsServer(ctx context.Context, diag *HealthDiagno
 	case resp.StatusCode == http.StatusForbidden:
 		diag.ClipsReachable = false
 		diag.ClipsError = fmt.Sprintf("clips server returned HTTP 403 Forbidden at %s", c.clipsBaseURL)
-		diag.ClipsHint = "HTTP 403 on the clips server is commonly a Caddy file-server permission trap: verify the Caddy process user has read and traverse permissions (chmod o+rX on the clips root and YYYY/MM subdirectories) and check file_server/browse directives."
+		diag.ClipsHint = "HTTP 403 on the clips server is commonly a Caddy file-server permission trap: add the Caddy/Nginx user to the clips group and grant group read/traverse permissions (chmod -R g+rX on the clips root and YYYY/MM subdirectories), then check file_server/browse directives."
 	case resp.StatusCode == http.StatusUnauthorized:
 		diag.ClipsReachable = false
 		diag.ClipsError = fmt.Sprintf("clips server returned HTTP 401 Unauthorized at %s", c.clipsBaseURL)

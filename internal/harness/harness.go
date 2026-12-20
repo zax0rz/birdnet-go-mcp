@@ -37,8 +37,9 @@ type Options struct {
 	WorkDir    string            // base dir for project-scoped configs (.mcp.json, .vscode/mcp.json)
 	HomeDir    string            // optional override for os.UserHomeDir()
 	ConfigDir  string            // optional override for os.UserConfigDir()
-	GOOS       string            // optional override for runtime.GOOS
-	Env        map[string]string // extra environment variables
+	GOOS          string            // optional override for runtime.GOOS
+	Env           map[string]string // extra environment variables
+	RedactSecrets bool              // replace credential values with placeholders in generated snippets
 }
 
 // Target describes a supported MCP client harness and its configuration.
@@ -72,15 +73,16 @@ type targetSpec struct {
 }
 
 type normalizedOpts struct {
-	mode       string
-	binaryPath string
-	serverName string
-	httpURL    string
-	workDir    string
-	homeDir    string
-	configDir  string
-	goos       string
-	env        map[string]string
+	mode          string
+	binaryPath    string
+	serverName    string
+	httpURL       string
+	workDir       string
+	homeDir       string
+	configDir     string
+	goos          string
+	env           map[string]string
+	redactSecrets bool
 }
 
 func normalizeOptions(opts Options) normalizedOpts {
@@ -157,15 +159,16 @@ func normalizeOptions(opts Options) normalizedOpts {
 	}
 
 	return normalizedOpts{
-		mode:       mode,
-		binaryPath: binaryPath,
-		serverName: serverName,
-		httpURL:    httpURL,
-		workDir:    workDir,
-		homeDir:    homeDir,
-		configDir:  configDir,
-		goos:       goos,
-		env:        env,
+		mode:          mode,
+		binaryPath:    binaryPath,
+		serverName:    serverName,
+		httpURL:       httpURL,
+		workDir:       workDir,
+		homeDir:       homeDir,
+		configDir:     configDir,
+		goos:          goos,
+		env:           env,
+		redactSecrets: opts.RedactSecrets,
 	}
 }
 
@@ -206,6 +209,25 @@ func (o normalizedOpts) serverEntry(spec targetSpec) map[string]any {
 	return entry
 }
 
+func isSecretEnvKey(k string) bool {
+	return k == "BIRDNET_PASSWORD" || k == "BIRDNET_AUTH_TOKEN"
+}
+
+func (o normalizedOpts) serverEntryForSnippet(spec targetSpec) map[string]any {
+	entry := o.serverEntry(spec)
+	if !o.redactSecrets {
+		return entry
+	}
+	if envMap, ok := entry["env"].(map[string]string); ok {
+		for k := range envMap {
+			if isSecretEnvKey(k) {
+				envMap[k] = "<" + k + ">"
+			}
+		}
+	}
+	return entry
+}
+
 func (o normalizedOpts) claudeCodeCommand() string {
 	cmd, args := o.commandAndArgs()
 	parts := []string{"claude", "mcp", "add", o.serverName}
@@ -215,6 +237,10 @@ func (o normalizedOpts) claudeCodeCommand() string {
 	}
 	sort.Strings(keys)
 	for _, k := range keys {
+		if isSecretEnvKey(k) {
+			parts = append(parts, "-e", fmt.Sprintf(`%s="$%s"`, k, k))
+			continue
+		}
 		parts = append(parts, "-e", fmt.Sprintf("%s=%s", k, shellQuoteIfNeeded(o.env[k])))
 	}
 	parts = append(parts, "--", shellQuoteIfNeeded(cmd))
@@ -350,7 +376,7 @@ func buildTarget(spec targetSpec, o normalizedOpts) Target {
 	cfgPath := spec.configPathFn(o)
 	snippetObj := map[string]any{
 		spec.rootKey: map[string]any{
-			o.serverName: o.serverEntry(spec),
+			o.serverName: o.serverEntryForSnippet(spec),
 		},
 	}
 	snippetBytes, _ := json.MarshalIndent(snippetObj, "", "  ")
@@ -455,7 +481,7 @@ func Install(targetID string, opts Options) (*InstallResult, error) {
 			}
 		}
 		backupPath := cfgPath + ".bak"
-		if err := os.WriteFile(backupPath, existingData, fileMode); err != nil {
+		if err := writeFileAtomic(backupPath, existingData, fileMode); err != nil {
 			return nil, fmt.Errorf("create backup %s: %w", backupPath, err)
 		}
 		result.BackupPath = backupPath
@@ -490,9 +516,18 @@ func Install(targetID string, opts Options) (*InstallResult, error) {
 		return nil, fmt.Errorf("create config dir %s: %w", dir, err)
 	}
 
+	if err := writeFileAtomic(cfgPath, encoded, fileMode); err != nil {
+		return nil, fmt.Errorf("replace config %s: %w", cfgPath, err)
+	}
+
+	return result, nil
+}
+
+func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
+	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, ".mcp-config-*.tmp")
 	if err != nil {
-		return nil, fmt.Errorf("create temp config: %w", err)
+		return fmt.Errorf("create temp file: %w", err)
 	}
 	tmpPath := tmp.Name()
 	cleanup := true
@@ -502,25 +537,24 @@ func Install(targetID string, opts Options) (*InstallResult, error) {
 		}
 	}()
 
-	if err := tmp.Chmod(fileMode); err != nil {
+	if err := tmp.Chmod(mode); err != nil {
 		_ = tmp.Close()
-		return nil, fmt.Errorf("chmod temp config: %w", err)
+		return fmt.Errorf("chmod temp file: %w", err)
 	}
-	if _, err := tmp.Write(encoded); err != nil {
+	if _, err := tmp.Write(data); err != nil {
 		_ = tmp.Close()
-		return nil, fmt.Errorf("write temp config: %w", err)
+		return fmt.Errorf("write temp file: %w", err)
 	}
 	if err := tmp.Sync(); err != nil {
 		_ = tmp.Close()
-		return nil, fmt.Errorf("sync temp config: %w", err)
+		return fmt.Errorf("sync temp file: %w", err)
 	}
 	if err := tmp.Close(); err != nil {
-		return nil, fmt.Errorf("close temp config: %w", err)
+		return fmt.Errorf("close temp file: %w", err)
 	}
-	if err := os.Rename(tmpPath, cfgPath); err != nil {
-		return nil, fmt.Errorf("replace config %s: %w", cfgPath, err)
+	if err := os.Rename(tmpPath, path); err != nil {
+		return err
 	}
 	cleanup = false
-
-	return result, nil
+	return nil
 }

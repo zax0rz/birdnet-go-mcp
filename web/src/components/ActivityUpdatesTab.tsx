@@ -309,7 +309,15 @@ export function ActivityUpdatesTab() {
                 </pre>
               </div>
             )}
-            {update.releaseUrl && (
+            {update.releaseUrl &&
+              (() => {
+                try {
+                  const u = new URL(update.releaseUrl);
+                  return u.protocol === 'https:' && u.hostname === 'github.com';
+                } catch {
+                  return false;
+                }
+              })() && (
               <p className="mono-note">
                 <a
                   href={update.releaseUrl}

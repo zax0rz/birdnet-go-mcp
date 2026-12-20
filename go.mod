@@ -1,6 +1,6 @@
 module github.com/zax0rz/birdnet-go-mcp
 
-go 1.26.0
+go 1.26.9
 
 require (
 	github.com/creativeprojects/go-selfupdate v1.7.2

@@ -4,12 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	selfupdate "github.com/creativeprojects/go-selfupdate"
@@ -33,7 +35,25 @@ const (
 )
 
 // archiveAssetFilter disambiguates GoReleaser tar.gz/zip archives from raw binary assets.
-var archiveAssetFilter = []string{`^birdnet-mcp-.*\.(tar\.gz|zip)$`}
+var (
+	archiveAssetFilter = []string{`^birdnet-mcp-.*\.(tar\.gz|zip)$`}
+	applyMu            sync.Mutex
+)
+
+func sanitizeReleaseURL(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return ""
+	}
+	if !strings.EqualFold(u.Scheme, "https") || !strings.EqualFold(u.Hostname(), "github.com") {
+		return ""
+	}
+	return u.String()
+}
 
 // InstallMethod identifies how the current binary was installed.
 type InstallMethod string
@@ -275,7 +295,7 @@ func checkWithDeps(ctx context.Context, currentVersion string, d deps) (*CheckRe
 	}
 
 	result.LatestVersion = rel.Version()
-	result.ReleaseURL = rel.URL
+	result.ReleaseURL = sanitizeReleaseURL(rel.URL)
 	result.ReleaseNotes = rel.ReleaseNotes
 	result.UpdateAvailable = isNewerVersion(rel.Version(), normCurrent)
 	return result, nil
@@ -289,6 +309,11 @@ func Apply(ctx context.Context, currentVersion string) (*ApplyResult, error) {
 }
 
 func applyWithDeps(ctx context.Context, currentVersion string, d deps) (*ApplyResult, error) {
+	if !applyMu.TryLock() {
+		return nil, fmt.Errorf("another update is already in progress")
+	}
+	defer applyMu.Unlock()
+
 	exePath, err := d.execPath()
 	if err != nil {
 		return nil, fmt.Errorf("resolve executable path: %w", err)
@@ -325,7 +350,7 @@ func applyWithDeps(ctx context.Context, currentVersion string, d deps) (*ApplyRe
 	}
 
 	res.UpdatedVersion = rel.Version()
-	res.ReleaseURL = rel.URL
+	res.ReleaseURL = sanitizeReleaseURL(rel.URL)
 	res.ReleaseNotes = rel.ReleaseNotes
 
 	if !isNewerVersion(rel.Version(), normCurrent) {

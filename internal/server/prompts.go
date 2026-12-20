@@ -3,10 +3,35 @@ package server
 import (
 	"context"
 	"fmt"
+	"strconv"
+	"strings"
+	"unicode"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
 )
+
+const (
+	maxPromptSpeciesLen = 120
+	maxPromptDays       = 3650
+)
+
+func cleanPromptSpecies(s string) string {
+	s = strings.TrimSpace(s)
+	var b strings.Builder
+	count := 0
+	for _, r := range s {
+		if unicode.IsControl(r) {
+			continue
+		}
+		b.WriteRune(r)
+		count++
+		if count >= maxPromptSpeciesLen {
+			break
+		}
+	}
+	return b.String()
+}
 
 // RegisterPrompts registers prompt workflow templates for Leopold.
 func RegisterPrompts(s *mcp.Server, _ *client.BirdNETClient) {
@@ -46,10 +71,15 @@ Please compile your morning backyard dispatch based on the observatory data:
 			},
 		},
 	}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
-		detectionID := ""
+		rawID := ""
 		if req != nil && req.Params != nil {
-			detectionID = req.Params.Arguments["detection_id"]
+			rawID = strings.TrimSpace(req.Params.Arguments["detection_id"])
 		}
+		idNum, err := strconv.Atoi(rawID)
+		if err != nil || idNum <= 0 {
+			return nil, fmt.Errorf("detection_id must be a positive integer")
+		}
+		detectionID := strconv.Itoa(idNum)
 		promptText := fmt.Sprintf(`Please investigate detection ID %s:
 1. Call birdnet__get_detection_detail with id=%s to inspect confidence, time of day, and audio clip info.
 2. Cross-reference the species with regional Greenville SC observations using bird-brain__ebird_recent or bird-brain__ebird_notable.
@@ -85,15 +115,20 @@ Please compile your morning backyard dispatch based on the observatory data:
 		},
 	}, func(_ context.Context, req *mcp.GetPromptRequest) (*mcp.GetPromptResult, error) {
 		species := ""
-		days := "30"
+		daysNum := 30
 		if req != nil && req.Params != nil {
 			if s := req.Params.Arguments["species"]; s != "" {
-				species = s
+				species = cleanPromptSpecies(s)
 			}
-			if d := req.Params.Arguments["days"]; d != "" {
-				days = d
+			if d := strings.TrimSpace(req.Params.Arguments["days"]); d != "" {
+				n, err := strconv.Atoi(d)
+				if err != nil || n <= 0 || n > maxPromptDays {
+					return nil, fmt.Errorf("days must be an integer between 1 and %d", maxPromptDays)
+				}
+				daysNum = n
 			}
 		}
+		days := strconv.Itoa(daysNum)
 
 		focus := "all newly arriving and seasonal species"
 		if species != "" {

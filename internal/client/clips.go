@@ -11,6 +11,8 @@ import (
 var (
 	// Matches filenames like: species_name_96p_20260829T192351Z.wav
 	clipTimestampRegex = regexp.MustCompile(`_(\d{4})(\d{2})\d{2}T\d{6}Z\.wav$`)
+	clipYearRegex      = regexp.MustCompile(`^\d{4}$`)
+	clipMonthRegex     = regexp.MustCompile(`^(0[1-9]|1[0-2])$`)
 )
 
 // ResolveClipURL builds the accessible LAN URL for a clip.
@@ -39,13 +41,12 @@ func ResolveClipURL(baseURL, clipName, detectionDate string) string {
 	}
 
 	// Fallback to detectionDate (YYYY-MM-DD)
-	if len(detectionDate) >= 7 && detectionDate[4] == '-' {
-		parts := strings.Split(detectionDate, "-")
-		if len(parts) >= 2 {
-			year := parts[0]
-			month := parts[1]
-			return fmt.Sprintf("%s/%s/%s/%s", baseURL, year, month, url.PathEscape(cleanName))
+	if detectionDate != "" {
+		parts := strings.Split(strings.TrimSpace(detectionDate), "-")
+		if len(parts) < 2 || !clipYearRegex.MatchString(parts[0]) || !clipMonthRegex.MatchString(parts[1]) {
+			return ""
 		}
+		return fmt.Sprintf("%s/%s/%s/%s", baseURL, url.PathEscape(parts[0]), url.PathEscape(parts[1]), url.PathEscape(cleanName))
 	}
 
 	// Final fallback: root of clips server

@@ -17,6 +17,9 @@ const (
 
 	// MaxAudioBase64Bytes caps downloaded audio clip payloads for inline base64 responses
 	MaxAudioBase64Bytes = 2 * 1024 * 1024
+
+	maxConcurrentClipDownloads = 2
+	maxAccumulationDays        = 3650
 )
 
 func boolPtr(b bool) *bool {
@@ -114,6 +117,7 @@ type SpeciesPhenologyArgs struct {
 
 // RegisterTools registers all 10 read-only, parallel-safe tools on the MCP server.
 func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
+	clipSem := make(chan struct{}, maxConcurrentClipDownloads)
 	// 1. get_recent_detections
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_recent_detections",
@@ -268,12 +272,23 @@ func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
 		Description: "Download a detection's audio clip (.wav) and return it base64-encoded, for multimodal models that accept audio input directly. WARNING: a 15-second clip is roughly 350,000-500,000 tokens. Call sparingly for single-clip verification only — never inside high-frequency or scheduled workflows. Use get_audio_clip for a lightweight shareable URL instead.",
 		Annotations: readOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args AudioClipArgs) (*mcp.CallToolResult, any, error) {
-		if strings.TrimSpace(args.ClipName) == "" {
+		clipName := strings.TrimSpace(args.ClipName)
+		if clipName == "" {
 			return toolError("clip_name is required")
+		}
+		if !strings.HasSuffix(strings.ToLower(clipName), ".wav") {
+			return toolError("clip_name must be a .wav audio file")
+		}
+
+		select {
+		case clipSem <- struct{}{}:
+			defer func() { <-clipSem }()
+		case <-ctx.Done():
+			return toolError("request cancelled while waiting for clip download slot")
 		}
 
 		// Download up to 2MB for base64 safety
-		data, err := api.DownloadClip(ctx, args.ClipName, args.DetectionDate, MaxAudioBase64Bytes)
+		data, err := api.DownloadClip(ctx, clipName, args.DetectionDate, MaxAudioBase64Bytes)
 		if err != nil {
 			return toolError(fmt.Sprintf("Failed to fetch clip audio: %v", err))
 		}
@@ -303,6 +318,9 @@ func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
 		Description: "Fetch the biodiversity species accumulation (collector's) curve over time from BirdNET-Go analytics. Shows cumulative unique species heard by date to track richness trends and seasonal surges.",
 		Annotations: readOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args SpeciesAccumulationArgs) (*mcp.CallToolResult, any, error) {
+		if args.Days < 0 || args.Days > maxAccumulationDays {
+			return toolError(fmt.Sprintf("days must be between 0 and %d", maxAccumulationDays))
+		}
 		points, err := api.GetSpeciesAccumulation(ctx, args.Days)
 		if err != nil {
 			return toolError(fmt.Sprintf("Failed to fetch species accumulation: %v", err))

@@ -3,7 +3,7 @@ import { api, formatRate, formatUptime } from '../api';
 import type { AuthMode, Config, ConnectionDiagnostic } from '../types';
 import { CopyButton } from './CopyButton';
 
-const CADDY_FIX_CMD = `sudo chmod -R 755 /var/lib/birdnet-go/clips
+const CADDY_FIX_CMD = `sudo chmod -R g+rX /var/lib/birdnet-go/clips
 sudo usermod -aG birdnet caddy`;
 
 interface StationConfigTabProps {

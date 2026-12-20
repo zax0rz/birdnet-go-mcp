@@ -1,0 +1,9 @@
+.git
+.gitignore
+.github
+.env
+.env.*
+dist
+docs
+*.bak
+web/node_modules

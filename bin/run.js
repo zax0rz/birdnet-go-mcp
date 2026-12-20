@@ -10,11 +10,18 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
-const { spawn } = require('child_process');
+const crypto = require('crypto');
+const { spawn, execFileSync } = require('child_process');
 
 const pkg = require('../package.json');
 const VERSION = pkg.version;
 const REPO = 'zax0rz/birdnet-go-mcp';
+const MAX_REDIRECTS = 5;
+const ALLOWED_HOSTS = new Set([
+  'github.com',
+  'objects.githubusercontent.com',
+  'release-assets.githubusercontent.com',
+]);
 
 function getBinaryName() {
   const platform = os.platform();
@@ -55,16 +62,35 @@ function getCacheDir() {
   return path.join(home, '.cache', 'birdnet-go-mcp');
 }
 
-function downloadFile(url, dest) {
+function validateDownloadURL(rawUrl) {
+  let parsed;
+  try {
+    parsed = new URL(rawUrl);
+  } catch (_) {
+    throw new Error(`Invalid download URL: ${rawUrl}`);
+  }
+  if (parsed.protocol !== 'https:' || !ALLOWED_HOSTS.has(parsed.hostname)) {
+    throw new Error(`Disallowed download host: ${parsed.hostname}`);
+  }
+  return parsed.toString();
+}
+
+function downloadFile(url, dest, redirectsLeft = MAX_REDIRECTS) {
+  const safeUrl = validateDownloadURL(url);
   return new Promise((resolve, reject) => {
-    https.get(url, (res) => {
+    https.get(safeUrl, (res) => {
       if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
-        // Follow redirect
-        return downloadFile(res.headers.location, dest).then(resolve).catch(reject);
+        res.resume();
+        if (redirectsLeft <= 0) {
+          return reject(new Error('Too many redirects while downloading binary'));
+        }
+        const nextUrl = new URL(res.headers.location, safeUrl).toString();
+        return downloadFile(nextUrl, dest, redirectsLeft - 1).then(resolve).catch(reject);
       }
 
       if (res.statusCode !== 200) {
-        return reject(new Error(`Download failed with HTTP ${res.statusCode} from ${url}`));
+        res.resume();
+        return reject(new Error(`Download failed with HTTP ${res.statusCode} from ${safeUrl}`));
       }
 
       const file = fs.createWriteStream(dest, { mode: 0o755 });
@@ -75,6 +101,56 @@ function downloadFile(url, dest) {
       });
     }).on('error', reject);
   });
+}
+
+function fetchText(url, redirectsLeft = MAX_REDIRECTS) {
+  const safeUrl = validateDownloadURL(url);
+  return new Promise((resolve, reject) => {
+    https.get(safeUrl, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location) {
+        res.resume();
+        if (redirectsLeft <= 0) {
+          return reject(new Error('Too many redirects while fetching checksums'));
+        }
+        const nextUrl = new URL(res.headers.location, safeUrl).toString();
+        return fetchText(nextUrl, redirectsLeft - 1).then(resolve).catch(reject);
+      }
+      if (res.statusCode !== 200) {
+        res.resume();
+        return reject(new Error(`Checksum fetch failed with HTTP ${res.statusCode}`));
+      }
+      const chunks = [];
+      let total = 0;
+      res.on('data', (chunk) => {
+        total += chunk.length;
+        if (total > 1024 * 1024) {
+          res.destroy(new Error('Checksum file too large'));
+          return;
+        }
+        chunks.push(chunk);
+      });
+      res.on('end', () => resolve(Buffer.concat(chunks).toString('utf8')));
+      res.on('error', reject);
+    }).on('error', reject);
+  });
+}
+
+function verifyChecksum(filePath, binName, checksumText) {
+  let expected = null;
+  for (const line of checksumText.split(/\r?\n/)) {
+    const match = line.trim().match(/^([a-fA-F0-9]{64})\s+\*?(.+)$/);
+    if (match && match[2].trim() === binName) {
+      expected = match[1].toLowerCase();
+      break;
+    }
+  }
+  if (!expected) {
+    throw new Error(`No checksum entry found for ${binName}`);
+  }
+  const actual = crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex');
+  if (actual !== expected) {
+    throw new Error(`Checksum mismatch for ${binName}`);
+  }
 }
 
 async function resolveBinary() {
@@ -108,14 +184,18 @@ async function resolveBinary() {
   process.stderr.write(`[birdnet-go-mcp] Downloading native binary for ${os.platform()}-${os.arch()} (v${VERSION})...\n`);
 
   try {
-    await downloadFile(downloadUrl, tmpDest);
+    const checksumUrl = `https://github.com/${REPO}/releases/download/v${VERSION}/checksums.txt`;
+    const [checksumText] = await Promise.all([
+      fetchText(checksumUrl),
+      downloadFile(downloadUrl, tmpDest),
+    ]);
+    verifyChecksum(tmpDest, binName, checksumText);
     fs.chmodSync(tmpDest, 0o755);
 
     // On macOS Apple Silicon / Intel, ad-hoc codesign the binary to satisfy AMFI
     if (os.platform() === 'darwin') {
       try {
-        const { execSync } = require('child_process');
-        execSync(`codesign -s - --force "${tmpDest}"`, { stdio: 'ignore' });
+        execFileSync('codesign', ['-s', '-', '--force', tmpDest], { stdio: 'ignore' });
       } catch (_) {}
     }
 
