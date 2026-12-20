@@ -2,7 +2,7 @@
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
   "name": "io.github.zax0rz/birdnet-go-mcp",
   "title": "BirdNET-Go MCP Server",
-  "description": "Model Context Protocol (MCP) server and CLI for BirdNET-Go bioacoustic observatories: live detections, species analytics, new arrivals, audio clips, and stream health.",
+  "description": "MCP server, CLI & local UI for BirdNET-Go stations: live detections, analytics, clips & health.",
   "repository": {
     "url": "https://github.com/zax0rz/birdnet-go-mcp",
     "source": "github"
