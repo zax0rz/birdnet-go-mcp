@@ -1,19 +1,22 @@
-# birdnet-go-mcp
+<p align="center">
+  <img src="assets/icon.svg" alt="birdnet-go-mcp icon" width="96" height="96">
+</p>
+
+<h1 align="center">birdnet-go-mcp</h1>
 
 <p align="center">
+  <strong>A high-performance Model Context Protocol (MCP) server, CLI & local config UI for <a href="https://github.com/tphakala/birdnet-go">BirdNET-Go</a> bioacoustic observatories.</strong>
   <br>
-  <strong>A high-performance Model Context Protocol (MCP) server & CLI for <a href="https://github.com/tphakala/birdnet-go">BirdNET-Go</a> bioacoustic observatories.</strong>
-  <br>
-  <em>Connect Claude, Antigravity, OpenClaw, and local LLMs to your backyard bird monitoring station.</em>
+  <em>Connect Claude Desktop, Claude Code, Cursor, VS Code, Windsurf, Antigravity, and OpenClaw to your backyard bird monitoring station.</em>
 </p>
 
 <p align="center">
-  <a href="https://github.com/zax0rz/birdnet-go-mcp/releases"><img src="https://img.shields.io/github/v/release/zax0rz/birdnet-go-mcp?style=flat-square&color=3b82f6" alt="Latest Release"></a>
-  <a href="https://www.npmjs.com/package/birdnet-go-mcp"><img src="https://img.shields.io/npm/v/birdnet-go-mcp?style=flat-square&color=cb3837&logo=npm" alt="npm package"></a>
+  <a href="https://github.com/zax0rz/birdnet-go-mcp/releases"><img src="https://img.shields.io/github/v/release/zax0rz/birdnet-go-mcp?style=flat-square&color=2c4a37" alt="Latest Release"></a>
+  <a href="https://www.npmjs.com/package/birdnet-go-mcp"><img src="https://img.shields.io/npm/v/birdnet-go-mcp?style=flat-square&color=b34a2f&logo=npm" alt="npm package"></a>
   <a href="https://glama.ai/mcp/servers/zax0rz/birdnet-go-mcp"><img src="https://glama.ai/mcp/servers/zax0rz/birdnet-go-mcp/badges/score.svg" alt="Glama MCP Server"></a>
-  <a href="https://github.com/zax0rz/birdnet-go-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-emerald?style=flat-square" alt="MIT License"></a>
-  <a href="https://golang.org"><img src="https://img.shields.io/badge/Go-1.24+-00ADD8?style=flat-square&logo=go" alt="Go Version"></a>
-  <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-Standard-purple?style=flat-square" alt="Model Context Protocol"></a>
+  <a href="https://github.com/zax0rz/birdnet-go-mcp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-4e5530?style=flat-square" alt="MIT License"></a>
+  <a href="https://golang.org"><img src="https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go" alt="Go Version"></a>
+  <a href="https://modelcontextprotocol.io"><img src="https://img.shields.io/badge/MCP-Official%20Go%20SDK-e3a63a?style=flat-square" alt="Model Context Protocol"></a>
   <a href="https://github.com/tphakala/birdnet-go"><img src="https://img.shields.io/badge/BirdNET--Go-v2-orange?style=flat-square" alt="BirdNET-Go"></a>
 </p>
 
@@ -21,55 +24,142 @@
 
 ## Highlights
 
-- **Native BirdNET-Go Support**: Interfaces directly with BirdNET-Go's v2 REST API over LAN or localhost. No raw database locking or unmaintained Python dependencies.
-- **Instant `npx` Run**: Launch immediately with `npx -y birdnet-go-mcp` — zero Go toolchain required.
-- **Zero-Dependency Static Binary**: Single Go binary (`CGO_ENABLED=0`) compiled for Linux, macOS, and Windows.
-- **Dual-Mode (CLI + MCP)**: Human-friendly CLI for quick terminal health checks (`birdnet-mcp status`), plus full stdio & SSE MCP server for AI agents.
-- **Context-Protected (8KB Envelope)**: Hard-capped output preventing multi-hundred detection queries from overflowing model context windows.
-- **Read-Only & Parallel-Safe**: Omits all mutating/destructive endpoints. Annotates all tools with `readOnlyHint` and `idempotentHint` for fast parallel agent calls.
-- **Audio & Clip Access**: Resolves LAN Caddy/Nginx `.wav` clip URLs, with built-in base64 audio streaming for multimodal models.
+- **Built on the Official Go MCP SDK**: Powered by [`github.com/modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk) with full **stdio**, **Streamable HTTP (`/mcp`)**, and legacy **SSE (`/sse`)** transports.
+- **Deep BirdNET-Go v2 Integration**: Interfaces directly with BirdNET-Go's v2 REST API — detections, daily summaries, new arrivals, species accumulation curves, seasonal phenology, RTSP stream telemetry, system health, and audio clips (with built-in Caddy `403` permission diagnostics).
+- **Embedded Local Config UI (`birdnet-mcp ui`)**: Zero-dependency React UI embedded straight into the static Go binary (`//go:embed`) — configure your station, test connections, check for updates, and auto-install into AI harnesses from a local `birdz0rz` field-report interface.
+- **One-Click Harness Setup (`birdnet-mcp setup`)**: Generates or safely merges (with `.bak` backups) MCP configs for Claude Desktop, Claude Code, Cursor, VS Code / Copilot, Windsurf, Antigravity, OpenClaw, and remote Streamable HTTP clients.
+- **Self-Updating (`birdnet-mcp update`)**: Verifies GitHub Release checksums via `go-selfupdate`, respects package-manager installs (`npx`, Homebrew, Docker), and ad-hoc codesigns macOS binaries for Apple Silicon AMFI.
+- **Offline Mock Server (`birdnet-mcp mock`)**: Built-in synthetic BirdNET-Go v2 fixture server with failure-mode simulation (`offline`, `auth`, `clip403`) for developing or testing when your outdoor station is offline.
+- **Zero-Dependency Static Binary**: Single `CGO_ENABLED=0` binary for Linux, macOS, Windows, and Raspberry Pi (`arm64` / `armv7`), plus instant `npx` and multi-arch GHCR Docker images.
+- **Context-Protected (8KB Envelope) & Read-Only**: Hard-capped JSON output with `readOnlyHint` and `idempotentHint` annotations for safe, parallel agent tool calls.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Station["Backyard Observatory"]
+        MIC["Outdoor Mic (RTSP / Audio)"] --> BNG["BirdNET-Go v2 REST API (:8080)"]
+        BNG --> CLIPS["Clips Server (Caddy / Nginx :8091)"]
+    end
+
+    MOCK["birdnet-mcp mock (Offline Synthetic Fixtures)"] -. "dev / CI" .-> CORE
+
+    subgraph Binary["birdnet-mcp (Single Static Go Binary)"]
+        CORE["BirdNET-Go v2 Client & Health Probe"]
+        MCP["Official Go MCP SDK (stdio · /mcp · /sse)"]
+        UI["Embedded Web UI (go:embed :8093)"]
+        CLI["CLI · setup · update (go-selfupdate)"]
+        CFG[("~/.config/birdnet-go-mcp/config.json")]
+        CORE --> MCP
+        CORE --> UI
+        CORE --> CLI
+        CFG -.-> CORE
+    end
+
+    BNG --> CORE
+    CLIPS --> CORE
+
+    subgraph Harnesses["AI Harnesses & Clients"]
+        CD["Claude Desktop / Code"]
+        IDE["Cursor / VS Code / Windsurf"]
+        AG["Antigravity / OpenClaw"]
+    end
+
+    MCP <--> CD
+    MCP <--> IDE
+    MCP <--> AG
+```
 
 ---
 
 ## Quick Start
 
-### 1. Instant Run via NPX (Recommended for Claude Desktop & Node users)
+### 1. Instant Run via NPX (Recommended for Node users)
 
-No Go installation needed. Downloads the native binary for your platform automatically:
+No Go installation needed. Downloads and caches the native binary for your platform automatically:
 
 ```bash
-# Check station health in your terminal
-npx -y birdnet-go-mcp status
+# Open the local web UI to configure your station and AI harnesses
+npx -y birdnet-go-mcp ui
 
-# Or set target host
-BIRDNET_BASE_URL="http://192.0.2.10:8080" npx -y birdnet-go-mcp recent
+# Or check station health directly in your terminal
+npx -y birdnet-go-mcp status
 ```
 
-### 2. Install via Go
+### 2. Homebrew (macOS & Linux)
+
+```bash
+brew install zax0rz/tap/birdnet-mcp
+```
+
+### 3. Install via Go
 
 ```bash
 go install github.com/zax0rz/birdnet-go-mcp/cmd/birdnet-mcp@latest
 ```
 
-### 3. Pre-Compiled Binaries
+### 4. Docker (Multi-Arch `linux/amd64` & `linux/arm64`)
 
-Download the latest static binary for your architecture from [GitHub Releases](https://github.com/zax0rz/birdnet-go-mcp/releases):
-- `darwin-arm64` (Apple Silicon M1/M2/M3/M4)
-- `darwin-amd64` (Intel Mac)
-- `linux-amd64` (x86_64 servers, Proxmox LXC, Docker)
-- `linux-arm64` (Raspberry Pi 4 / 5)
-- `linux-armv7` (Raspberry Pi 2 / 3 / Zero 2 W)
-- `windows-amd64`
+```bash
+docker run --rm -p 8092:8092 \
+  -e BIRDNET_BASE_URL="http://192.0.2.10:8080" \
+  -e CLIPS_BASE_URL="http://192.0.2.10:8091" \
+  ghcr.io/zax0rz/birdnet-go-mcp:latest serve --http --port 8092
+```
+
+### 5. Pre-Compiled Binaries
+
+Download static binaries from [GitHub Releases](https://github.com/zax0rz/birdnet-go-mcp/releases) for `darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `linux-armv7`, and `windows-amd64`.
 
 ---
 
-## Client & Harness Setup
+## Visual Setup UI & One-Click Harness Installer
 
-### Claude Desktop & Cursor
+### Local Web UI
 
-Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS), `%APPDATA%\Claude\claude_desktop_config.json` (Windows), or add under Cursor Settings ➔ Features ➔ MCP:
+Launch the embedded configuration, diagnostics, and harness setup UI (binds to `127.0.0.1:8093` and opens your browser):
 
-#### Option A: Using `npx` (Easiest)
+```bash
+birdnet-mcp ui
+```
+
+- **Station & Config**: Save your BirdNET-Go URL, clips URL, and optional Basic/Bearer auth to `~/.config/birdnet-go-mcp/config.json`, then run **Test Connection** to verify API reachability, stream throughput, and clip server permissions.
+- **Harness Setup**: Toggle `npx` vs. native binary mode, copy ready-to-paste snippets, or click **Auto-Install** (creates a `.bak` backup before merging).
+- **Activity & Updates**: Inspect live station health, recent detections, and release updates.
+
+<p align="center">
+  <img src="docs/screenshots/ui-activity.png" alt="birdnet-mcp UI — Activity & Updates tab showing station health and synthetic mock detections" width="49%">
+  <img src="docs/screenshots/ui-harnesses.png" alt="birdnet-mcp UI — Harness Setup tab showing one-click MCP configs for Claude Desktop, Claude Code, and other clients" width="49%">
+</p>
+<p align="center">
+  <em>Embedded local web UI (<code>birdnet-mcp ui</code>) shown connected to the built-in synthetic mock server (<code>birdnet-mcp mock</code>).</em>
+</p>
+
+### CLI Harness Setup (`birdnet-mcp setup`)
+
+```bash
+# List all supported harnesses and whether birdnet is already configured
+birdnet-mcp setup --list
+
+# Print config snippet for a specific harness
+birdnet-mcp setup --harness claude-desktop
+
+# Auto-install (safely merges into existing JSON with a .bak backup)
+birdnet-mcp setup --harness cursor --install
+birdnet-mcp setup --harness vscode --install
+birdnet-mcp setup --harness antigravity --install
+```
+
+Supported harness IDs: `claude-desktop`, `claude-code`, `cursor`, `vscode`, `windsurf`, `antigravity`, `openclaw`, and `http`.
+
+---
+
+## Manual Client & Harness Setup
+
+### Claude Desktop, Cursor, Windsurf & Antigravity
+
 ```json
 {
   "mcpServers": {
@@ -85,43 +175,21 @@ Edit `~/Library/Application Support/Claude/claude_desktop_config.json` (macOS), 
 }
 ```
 
-#### Option B: Using Native Binary
-```json
-{
-  "mcpServers": {
-    "birdnet": {
-      "command": "/usr/local/bin/birdnet-mcp",
-      "args": ["serve"],
-      "env": {
-        "BIRDNET_BASE_URL": "http://192.0.2.10:8080",
-        "CLIPS_BASE_URL": "http://192.0.2.10:8091"
-      }
-    }
-  }
-}
-```
-
----
-
 ### Claude Code
 
-Add directly via CLI:
 ```bash
 claude mcp add birdnet -- npx -y birdnet-go-mcp serve
 ```
 
----
-
-### Google Antigravity
-
-In your Antigravity MCP configuration (`~/.gemini/antigravity/mcp/` or project settings):
+### VS Code / GitHub Copilot (`.vscode/mcp.json`)
 
 ```json
 {
-  "mcpServers": {
+  "servers": {
     "birdnet": {
-      "command": "birdnet-mcp",
-      "args": ["serve"],
+      "type": "stdio",
+      "command": "npx",
+      "args": ["-y", "birdnet-go-mcp", "serve"],
       "env": {
         "BIRDNET_BASE_URL": "http://192.0.2.10:8080",
         "CLIPS_BASE_URL": "http://192.0.2.10:8091"
@@ -131,133 +199,91 @@ In your Antigravity MCP configuration (`~/.gemini/antigravity/mcp/` or project s
 }
 ```
 
----
+### Remote / Headless Agents (Streamable HTTP & Legacy SSE)
 
-### OpenClaw
-
-In `~/.openclaw/openclaw.json`:
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "birdnet": {
-        "command": "/Users/zach/.openclaw/mcp-servers/birdnet-go-mcp/bin/birdnet-mcp",
-        "args": [],
-        "env": {
-          "BIRDNET_BASE_URL": "http://192.0.2.10:8080",
-          "CLIPS_BASE_URL": "http://192.0.2.10:8091"
-        },
-        "toolFilter": {
-          "include": ["*"]
-        }
-      }
-    }
-  }
-}
+```bash
+# Start HTTP server on port 8092 (serves /mcp for Streamable HTTP and /sse for legacy SSE)
+birdnet-mcp serve --http --port 8092
 ```
 
-In your agent's `tools.allow` list:
-```json
-"tools": {
-  "allow": [
-    "birdnet__get_recent_detections",
-    "birdnet__search_detections",
-    "birdnet__get_detection_detail",
-    "birdnet__get_today_summary",
-    "birdnet__get_new_arrivals",
-    "birdnet__get_station_health",
-    "birdnet__get_audio_clip",
-    "birdnet__get_audio_clip_base64"
-  ]
-}
-```
+Point modern MCP clients to `http://<your-server-ip>:8092/mcp` (or `http://<your-server-ip>:8092/sse` for legacy SSE clients).
 
 ---
 
-### Remote / Headless Agents (SSE HTTP Mode)
-
-If your agent runs on another machine or in the cloud without access to local stdio:
+## Updating (`birdnet-mcp update`)
 
 ```bash
-# Start background SSE server on port 8092
-birdnet-mcp serve --sse --port 8092
+# Check for newer releases without modifying anything
+birdnet-mcp update --check
+
+# Download, verify SHA-256 checksum, and atomically update the binary
+birdnet-mcp update
 ```
 
-Point your agent to:
-`http://<your-server-ip>:8092/sse`
+- On macOS, standalone updates automatically run ad-hoc `codesign -s - --force` to satisfy Apple Silicon AMFI.
+- If installed via `npx`, Homebrew, or Docker, `birdnet-mcp update` detects the package manager and prints the native upgrade command instead of mutating managed files.
+- Interactive CLI commands perform a cached 24-hour update check (`stderr` only; never runs during `serve`). Disable with `BIRDNET_NO_UPDATE_CHECK=1` or `"auto_update_check": false` in `config.json`.
 
 ---
 
-## Interactive CLI Commands
+## Interactive CLI & Offline Mock Server
 
-`birdnet-mcp` is a full CLI tool for humans as well as an MCP server for agents.
-
-### Check Station & RTSP Mic Health
 ```bash
-$ birdnet-mcp status
+# Check station health, RTSP mic stream, detector host & clips probe
+birdnet-mcp status
 
-🔍 Connecting to BirdNET-Go at http://192.0.2.10:8080...
+# View recent high-confidence detections
+birdnet-mcp recent --limit 5 --min-conf 0.80
 
-=== AUDIO STREAMS ===
-NAME          TYPE   HEALTH      STATE     THROUGHPUT   LAST RECEIVED
-birdz0rz-pi   rtsp   🟢 HEALTHY   running   74.8 KB/s    2026-09-04T20:38:53-04:00
+# Species activity leaderboard & migration arrivals
+birdnet-mcp summary
+birdnet-mcp arrivals
 
-=== DETECTOR HOST ===
-Host:         birdz0rz (Debian Linux, x86_64)
-CPU:          AMD Ryzen 5 PRO 2400G (2 cores)
-Uptime:       15d 3h 6m (Host) | 6d 4h 47m (BirdNET-Go)
-Kernel:       7.0.14-12-pve
-Environment:  LXC
-```
+# Resolve or download an audio recording
+birdnet-mcp clip sialia_sialis_95p_20260904T195819Z.wav --download --out bluebird.wav
 
-### View Recent Sightings
-```bash
-$ birdnet-mcp recent --limit 5 --min-conf 0.80
-
-ID     TIME                  SPECIES   COMMON NAME        CONF   NEW?   CLIP URL
-#129   2026-09-04 19:59:35   easblu    Eastern Bluebird   84%    -      http://192.0.2.10:8091/2026/09/sialia_sialis_84p_20260904T195937Z.wav
-#128   2026-09-04 19:58:17   easblu    Eastern Bluebird   95%    -      http://192.0.2.10:8091/2026/09/sialia_sialis_95p_20260904T195819Z.wav
-#127   2026-09-04 19:05:23   blujay    Blue Jay           84%    -      http://192.0.2.10:8091/2026/09/cyanocitta_cristata_84p_20260904T190525Z.wav
-#126   2026-09-04 18:46:16   carwre    Carolina Wren      96%    -      http://192.0.2.10:8091/2026/09/thryothorus_ludovicianus_96p_20260904T184618Z.wav
-#124   2026-09-04 18:35:34   houfin    House Finch        90%    -      http://192.0.2.10:8091/2026/09/haemorhous_mexicanus_90p_20260904T183536Z.wav
-```
-
-### Download Audio Recording
-```bash
-$ birdnet-mcp clip sialia_sialis_95p_20260904T195819Z.wav --download --out bluebird.wav
-✅ Saved 1440044 bytes to bluebird.wav
+# Run a local synthetic BirdNET-Go v2 mock server when your station is offline
+birdnet-mcp mock --port 8080
+birdnet-mcp mock --port 8080 --fail clip403   # simulate Caddy 403 permission error
 ```
 
 ---
 
-## MCP Tool Reference
+## MCP Tool, Resource & Prompt Reference
+
+### Tools (10 Read-Only, Parallel-Safe Tools)
 
 | Tool | Parameters | Description |
 | :--- | :--- | :--- |
-| `get_recent_detections` | `limit` (int, 1-25)<br>`min_confidence` (0.0-1.0)<br>`species_code` (string) | Fetches the most recent bird acoustic detections with confidence scores, timestamps, and audio clip URLs. |
-| `search_detections` | `date` (YYYY-MM-DD)<br>`species` (name/code)<br>`min_confidence` (0.0-1.0)<br>`limit` (int) | Historical search through detection records stored in SQLite. |
-| `get_detection_detail` | `id` (int, required) | Inspects a single detection: weather conditions at detection time, confidence breakdown, and audio clip info. |
-| `get_today_summary` | *(none)* | Aggregate summary of today's observatory run: total count, species diversity, and top visitors. |
-| `get_new_arrivals` | *(none)* | Identifies species heard for the first time ever or new this season/year (vital for tracking migration). |
-| `get_station_health` | *(none)* | Real-time diagnostic telemetry: RTSP mic stream state, ingest bit rate, dropped packets, and host uptime. |
-| `get_audio_clip` | `clip_name` (string)<br>`detection_date` (string) | Resolves the accessible LAN URL on Caddy/Nginx (:8091) for Discord/web embedding. |
-| `get_audio_clip_base64` | `clip_name` (string)<br>`detection_date` (string) | Downloads and base64-encodes the raw `.wav` audio clip for multimodal models with direct audio input capabilities.<br>⚠️ *Token budget warning: A 15-second WAV clip is ~1.4–1.9MB base64 (~350,000–500,000 tokens into Gemini/Claude multimodal models). Use selectively for verification; never put this in automated high-frequency briefing crons!* |
+| `get_recent_detections` | `limit` (1–25), `min_confidence` (0–1), `species_code` | Most recent bird acoustic detections with confidence scores, timestamps, and clip URLs. |
+| `search_detections` | `date` (`YYYY-MM-DD`), `species`, `min_confidence`, `limit` | Historical search through BirdNET-Go detection records. |
+| `get_detection_detail` | `id` (int, required) | Full metadata for a single detection: weather, confidence, and audio clip info. |
+| `get_today_summary` | `date` (optional `YYYY-MM-DD`) | Daily species detection summary via `/api/v2/analytics/species/daily` (with automatic fallback to cumulative summary on older BirdNET-Go versions). |
+| `get_new_arrivals` | *(none)* | Species detected for the first time ever or newly arrived this season/year. |
+| `get_station_health` | *(none)* | Structured diagnostics: API reachability & latency, RTSP stream telemetry, host uptime, and clips file server probe (with Caddy `403` hint). |
+| `get_species_accumulation` | `days` (optional int) | Biodiversity species accumulation curve over time (`/api/v2/analytics/species/accumulation`). |
+| `get_species_phenology` | `species` (optional string) | Seasonal arrival and departure phenology (`/api/v2/analytics/species/phenology`). |
+| `get_audio_clip` | `clip_name` (required), `detection_date` | Resolves the accessible LAN URL for a `.wav` audio clip. |
+| `get_audio_clip_base64` | `clip_name` (required), `detection_date` | Downloads and base64-encodes the `.wav` clip (capped at 2MB, exempt from 8KB envelope). *Use sparingly: a 15s WAV is ~350k–500k multimodal tokens.* |
 
 ### MCP Resources
 
-- `birdnet://station/health` — Live JSON snapshot of the Pi mic stream and BirdNET-Go engine.
+- `birdnet://station/health` — Live structured health & clips diagnostic snapshot.
 - `birdnet://detections/recent` — The 10 most recent detections.
-- `birdnet://species/summary` — Aggregated species occurrence summary.
+- `birdnet://species/summary` — Cumulative species occurrence summary.
+- `birdnet://species/daily` — Today's per-species detection summary.
 
 ### MCP Prompts
 
-- `daily_backyard_brief` — Morning dispatch workflow template for resident bird agents.
-- `investigate_detection` — Deep-dive template for evaluating anomalous sightings against eBird.
+- `daily_backyard_brief` — Morning observatory dispatch workflow template.
+- `investigate_detection` — Deep-dive workflow for evaluating borderline or rare detections.
+- `migration_check` — Seasonal phenology and new arrivals briefing workflow.
 
 ---
 
-## Configuration Reference
+## Configuration Precedence
+
+Settings resolve in order: **CLI flags > Environment variables > `~/.config/birdnet-go-mcp/config.json` > Defaults**.
 
 | Environment Variable | CLI Flag | Default | Description |
 | :--- | :--- | :--- | :--- |
@@ -265,64 +291,37 @@ $ birdnet-mcp clip sialia_sialis_95p_20260904T195819Z.wav --download --out blueb
 | `CLIPS_BASE_URL` | `--clips-url` | `http://localhost:8091` | Base URL for audio clips file server |
 | `BIRDNET_USERNAME` | `--user` | *(empty)* | Optional HTTP Basic Auth username |
 | `BIRDNET_PASSWORD` | `--pass` | *(empty)* | Optional HTTP Basic Auth password |
-| `BIRDNET_AUTH_TOKEN`| `--token` | *(empty)* | Optional Bearer authorization token |
-| `REQUEST_TIMEOUT_SECONDS` | *(none)* | `5` | HTTP client timeout in seconds |
-
----
-
-## Field-Tested in Production: The Origin Story & Hardening
-
-`birdnet-go-mcp` wasn't built in a theoretical vacuum — it was forged and verified against a live backyard bioacoustic observatory:
-
-- **Mic Station**: Raspberry Pi Zero 2 W mounted outdoors with a weather-sealed electret microphone streaming 48kHz mono audio via RTSP (`mediamtx`) at ~75 KB/s over Wi-Fi.
-- **Detector Host**: [BirdNET-Go](https://github.com/tphakala/birdnet-go) running inside a Debian 12 Proxmox LXC container (`amd64`, AMD Ryzen 5 PRO), analyzing audio chunks with the Cornell Lab of Ornithology neural network.
-- **Clip Web Server**: Caddy reverse proxy serving `/var/lib/birdnet-go/clips/` over HTTP on port 8091.
-- **Agent Mesh**: [OpenClaw](https://github.com/openclaw/openclaw) on an Apple Silicon Mac Mini running autonomous resident agents:
-  - **Blenda** (Infra agent, GLM-5.3): Monitors server health, manages gateway restarts, and oversees tool permissions.
-  - **Leopold** (Resident Naturalist, Gemini 3.8 Flash): Composes daily backyard wildlife briefings, flags unusual species (Eastern Bluebirds, Carolina Wrens, Pileated Woodpeckers), and inspects audio spectrograms.
-
-### Real-World Lessons & "Incident Zero"
-
-1. **The Caddy Directory Permission Trap (Incident Zero)**:
-   BirdNET-Go creates monthly clip directories (`/clips/YYYY/MM/`) with `750` permissions (`drwxr-x---`). External web servers (Caddy, Nginx) running as their own system user will hit **HTTP 403 Forbidden** when serving audio clips to agents or Discord webhooks.
-   *Fix*: Set permissions to `755` on existing month folders and add your web server user to the `birdnet` group:
-   ```bash
-   sudo chmod -R 755 /var/lib/birdnet-go/clips
-   sudo usermod -aG birdnet caddy
-   ```
-
-2. **Apple Silicon AMFI & Cross-Compilation**:
-   When cross-compiling Go binaries from Linux for macOS (`GOOS=darwin GOARCH=arm64`) with stripped debug symbols (`-ldflags="-s -w"`), macOS Apple Mobile File Integrity (AMFI) will immediately terminate the process with `SIGKILL` (exit code 137). All Darwin ARM64 releases are properly ad-hoc codesigned (`codesign -s - --force`).
-
-3. **Context Window Token Budget Guard**:
-   Feeding raw base64 WAV recordings into multimodal LLMs is magical for verifying difficult bird calls, but a single 15-second WAV consumes **~1.9MB (approx. 500,000 tokens)**. That can consume 50% of a 1M-token context window in one tool invocation.
-   `birdnet-go-mcp` strictly caps all structured JSON tool responses at an **8KB envelope cap**, while keeping `get_audio_clip_base64` explicitly exempt so models can call it intentionally without risk of accidental context blowup in daily briefing routines.
+| `BIRDNET_AUTH_TOKEN` | `--token` | *(empty)* | Optional Bearer authorization token |
+| `REQUEST_TIMEOUT_SECONDS` | *(config/env)* | `5` | HTTP client timeout in seconds |
+| `BIRDNET_NO_UPDATE_CHECK` | *(env)* | *(unset)* | Set to `1` to disable CLI background update checks |
+| `BIRDNET_CONFIG_PATH` | *(env)* | OS config dir | Override path to `config.json` |
 
 ---
 
 ## Contributing & Development
 
 ```bash
-# Clone
 git clone https://github.com/zax0rz/birdnet-go-mcp.git
 cd birdnet-go-mcp
 
-# Run unit tests
+# Build the embedded React UI (outputs to internal/ui/dist/)
+make ui-build
+
+# Run full Go test suite with race detector
 make test
 
-# Build for local OS
-make build
+# Start the offline mock BirdNET-Go v2 server
+make mock
 
-# Cross-compile for Darwin ARM64 (Apple Silicon)
-make build-mac
+# Build local static binary
+make build
 ```
 
 ---
 
 ## Credits & License
 
-- Built with [`mark3labs/mcp-go`](https://github.com/mark3labs/mcp-go).
-- Designed for [`tphakala/birdnet-go`](https://github.com/tphakala/birdnet-go).
-- Bird identification neural network developed by the **Cornell Lab of Ornithology** and **Chemnitz University of Technology**.
+- Built with the official [`modelcontextprotocol/go-sdk`](https://github.com/modelcontextprotocol/go-sdk).
+- Self-update powered by [`creativeprojects/go-selfupdate`](https://github.com/creativeprojects/go-selfupdate).
+- Designed for [`tphakala/birdnet-go`](https://github.com/tphakala/birdnet-go) with the [`birdz0rz`](https://birdz0rz.com) field-report visual language.
 - Licensed under the [MIT License](LICENSE).
-

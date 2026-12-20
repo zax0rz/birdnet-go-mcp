@@ -112,3 +112,58 @@ type SystemInfo struct {
 	CPUModel         string `json:"cpu_model"`
 	Environment      string `json:"environment"`
 }
+
+// DailySpeciesItem represents a per-species detection summary for a single day
+// from GET /api/v2/analytics/species/daily
+type DailySpeciesItem struct {
+	Date           string  `json:"date,omitempty"`
+	ScientificName string  `json:"scientific_name"`
+	CommonName     string  `json:"common_name"`
+	SpeciesCode    string  `json:"species_code"`
+	Count          int     `json:"count"`
+	FirstHeard     string  `json:"first_heard,omitempty"`
+	LastHeard      string  `json:"last_heard,omitempty"`
+	AvgConfidence  float64 `json:"avg_confidence,omitempty"`
+	MaxConfidence  float64 `json:"max_confidence,omitempty"`
+	ThumbnailURL   string  `json:"thumbnail_url,omitempty"`
+}
+
+// AccumulationPoint represents a data point on the biodiversity species accumulation curve
+// from GET /api/v2/analytics/species/accumulation
+type AccumulationPoint struct {
+	Date              string `json:"date"`
+	CumulativeSpecies int    `json:"cumulative_species"`
+	NewSpecies        int    `json:"new_species,omitempty"`
+	TotalDetections   int    `json:"total_detections,omitempty"`
+}
+
+// PhenologyItem represents seasonal arrival/departure activity for a species
+// from GET /api/v2/analytics/species/phenology
+type PhenologyItem struct {
+	ScientificName string `json:"scientific_name"`
+	CommonName     string `json:"common_name"`
+	SpeciesCode    string `json:"species_code,omitempty"`
+	Period         string `json:"period,omitempty"`
+	Year           int    `json:"year,omitempty"`
+	Month          int    `json:"month,omitempty"`
+	Week           int    `json:"week,omitempty"`
+	FirstHeardDate string `json:"first_heard_date,omitempty"`
+	LastHeardDate  string `json:"last_heard_date,omitempty"`
+	Count          int    `json:"count"`
+	PeakMonth      int    `json:"peak_month,omitempty"`
+	DaysPresent    int    `json:"days_present,omitempty"`
+}
+
+// HealthDiagnostic provides structured connectivity and telemetry diagnostics
+// across the BirdNET-Go API and the audio clips file server
+type HealthDiagnostic struct {
+	APIReachable    bool               `json:"api_reachable"`
+	APILatencyMs    int64              `json:"api_latency_ms"`
+	APIError        string             `json:"api_error,omitempty"`
+	Streams         []StreamHealthItem `json:"streams,omitempty"`
+	System          *SystemInfo        `json:"system,omitempty"`
+	ClipsReachable  bool               `json:"clips_reachable"`
+	ClipsHTTPStatus int                `json:"clips_http_status,omitempty"`
+	ClipsError      string             `json:"clips_error,omitempty"`
+	ClipsHint       string             `json:"clips_hint,omitempty"`
+}

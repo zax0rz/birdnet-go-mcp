@@ -7,16 +7,29 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
-
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
 )
 
 const (
 	// MaxEnvelopeChars caps tool output to ~8KB to protect agent context from flooding
 	MaxEnvelopeChars = 8000
+
+	// MaxAudioBase64Bytes caps downloaded audio clip payloads for inline base64 responses
+	MaxAudioBase64Bytes = 2 * 1024 * 1024
 )
+
+func boolPtr(b bool) *bool {
+	return &b
+}
+
+func readOnlyAnnotations() *mcp.ToolAnnotations {
+	return &mcp.ToolAnnotations{
+		ReadOnlyHint:    true,
+		DestructiveHint: boolPtr(false),
+		IdempotentHint:  true,
+	}
+}
 
 // formatEnvelope marshals data to indented JSON and enforces the 8KB envelope cap
 func formatEnvelope(v any) string {
@@ -38,128 +51,154 @@ func formatEnvelope(v any) string {
 	return string(data)
 }
 
-// RegisterTools registers all 8 read-only, parallel-safe tools on the MCP server
-func RegisterTools(s *server.MCPServer, api *client.BirdNETClient) {
-	// 1. get_recent_detections
-	recentTool := mcp.NewTool("get_recent_detections",
-		mcp.WithDescription("Retrieve the most recent bird acoustic detections from the BirdNET-Go observatory. Returns species names, confidence scores, timestamps, and audio clip URLs. Use this as the primary tool for 'what birds were heard recently?' questions; use search_detections for historical lookups or get_today_summary for aggregates. All output is capped at 8KB to protect the agent context window."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-		mcp.WithInteger("limit",
-			mcp.Description("Number of detections to return (default: 10, max: 25)"),
-			mcp.DefaultNumber(10),
-			mcp.Min(1),
-			mcp.Max(25),
-		),
-		mcp.WithNumber("min_confidence",
-			mcp.Description("Minimum confidence score between 0.0 and 1.0 (default: 0.70)"),
-			mcp.DefaultNumber(0.70),
-			mcp.Min(0.0),
-			mcp.Max(1.0),
-		),
-		mcp.WithString("species_code",
-			mcp.Description("Optional 6-letter species code filter (e.g. 'easblu', 'blujay', 'rebwoo')"),
-		),
-	)
+func toolText(text string) (*mcp.CallToolResult, any, error) {
+	return &mcp.CallToolResult{
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: text},
+		},
+	}, nil, nil
+}
 
-	s.AddTool(recentTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		limit := req.GetInt("limit", 10)
+func toolError(msg string) (*mcp.CallToolResult, any, error) {
+	return &mcp.CallToolResult{
+		IsError: true,
+		Content: []mcp.Content{
+			&mcp.TextContent{Text: msg},
+		},
+	}, nil, nil
+}
+
+// RecentDetectionsArgs defines input parameters for get_recent_detections.
+type RecentDetectionsArgs struct {
+	Limit         int      `json:"limit,omitempty" jsonschema:"Number of detections to return (default: 10, max: 25)"`
+	MinConfidence *float64 `json:"min_confidence,omitempty" jsonschema:"Minimum confidence score between 0.0 and 1.0 (default: 0.70)"`
+	SpeciesCode   string   `json:"species_code,omitempty" jsonschema:"Optional 6-letter species code filter (e.g. 'easblu', 'blujay', 'rebwoo')"`
+}
+
+// SearchDetectionsArgs defines input parameters for search_detections.
+type SearchDetectionsArgs struct {
+	Date          string   `json:"date,omitempty" jsonschema:"Filter by date in YYYY-MM-DD format (e.g. '2026-08-29')"`
+	Species       string   `json:"species,omitempty" jsonschema:"Species common name or 6-letter code (e.g. 'Eastern Bluebird' or 'easblu')"`
+	MinConfidence *float64 `json:"min_confidence,omitempty" jsonschema:"Minimum confidence score between 0.0 and 1.0 (default: 0.70)"`
+	Limit         int      `json:"limit,omitempty" jsonschema:"Max results to return (default: 10, max: 25)"`
+}
+
+// DetectionDetailArgs defines input parameters for get_detection_detail.
+type DetectionDetailArgs struct {
+	ID int `json:"id" jsonschema:"Numeric detection ID, as returned by get_recent_detections or search_detections"`
+}
+
+// TodaySummaryArgs defines input parameters for get_today_summary.
+type TodaySummaryArgs struct {
+	Date string `json:"date,omitempty" jsonschema:"Optional date in YYYY-MM-DD format (defaults to today)"`
+}
+
+// EmptyArgs defines an empty parameter object for zero-argument tools.
+type EmptyArgs struct{}
+
+// AudioClipArgs defines input parameters for get_audio_clip and get_audio_clip_base64.
+type AudioClipArgs struct {
+	ClipName      string `json:"clip_name" jsonschema:"Clip file name exactly as returned in a detection record, e.g. 'sialia_sialis_96p_20260829T192351Z.wav'"`
+	DetectionDate string `json:"detection_date,omitempty" jsonschema:"Detection date in YYYY-MM-DD format; used as a fallback to locate the clip's folder when the filename embeds no parseable date"`
+}
+
+// SpeciesAccumulationArgs defines input parameters for get_species_accumulation.
+type SpeciesAccumulationArgs struct {
+	Days int `json:"days,omitempty" jsonschema:"Number of days to include in the biodiversity accumulation curve (e.g. 30, 90, 365; omit for server default)"`
+}
+
+// SpeciesPhenologyArgs defines input parameters for get_species_phenology.
+type SpeciesPhenologyArgs struct {
+	Species string `json:"species,omitempty" jsonschema:"Optional species common name, scientific name, or 6-letter code to filter seasonal phenology"`
+}
+
+// RegisterTools registers all 10 read-only, parallel-safe tools on the MCP server.
+func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
+	// 1. get_recent_detections
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_recent_detections",
+		Description: "Retrieve the most recent bird acoustic detections from the BirdNET-Go observatory. Returns species names, confidence scores, timestamps, and audio clip URLs. Use this as the primary tool for 'what birds were heard recently?' questions; use search_detections for historical lookups or get_today_summary for aggregates. All output is capped at 8KB to protect the agent context window.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args RecentDetectionsArgs) (*mcp.CallToolResult, any, error) {
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 10
+		}
 		if limit > 25 {
 			limit = 25
 		}
-		minConf := req.GetFloat("min_confidence", 0.70)
-		speciesCode := req.GetString("species_code", "")
-
-		detections, err := api.GetRecentDetections(ctx, limit, minConf, speciesCode)
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to query recent detections: %v", err)), nil
+		minConf := 0.70
+		if args.MinConfidence != nil {
+			minConf = *args.MinConfidence
+		}
+		if minConf < 0.0 || minConf > 1.0 {
+			return toolError("min_confidence must be between 0.0 and 1.0")
 		}
 
-		return mcp.NewToolResultText(formatEnvelope(detections)), nil
+		detections, err := api.GetRecentDetections(ctx, limit, minConf, args.SpeciesCode)
+		if err != nil {
+			return toolError(fmt.Sprintf("Failed to query recent detections: %v", err))
+		}
+
+		return toolText(formatEnvelope(detections))
 	})
 
 	// 2. search_detections
-	searchTool := mcp.NewTool("search_detections",
-		mcp.WithDescription("Search historical detection records by date, species name/code, and minimum confidence. Use this to answer questions about a specific day, date range, or species across history. For the latest activity use get_recent_detections instead. Dates must be YYYY-MM-DD."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-		mcp.WithString("date",
-			mcp.Description("Filter by date in YYYY-MM-DD format (e.g. '2026-08-29')"),
-		),
-		mcp.WithString("species",
-			mcp.Description("Species common name or 6-letter code (e.g. 'Eastern Bluebird' or 'easblu')"),
-		),
-		mcp.WithNumber("min_confidence",
-			mcp.Description("Minimum confidence score between 0.0 and 1.0 (default: 0.70)"),
-			mcp.DefaultNumber(0.70),
-			mcp.Min(0.0),
-			mcp.Max(1.0),
-		),
-		mcp.WithInteger("limit",
-			mcp.Description("Max results to return (default: 10, max: 25)"),
-			mcp.DefaultNumber(10),
-			mcp.Min(1),
-			mcp.Max(25),
-		),
-	)
-
-	s.AddTool(searchTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		date := req.GetString("date", "")
-		species := req.GetString("species", "")
-		minConf := req.GetFloat("min_confidence", 0.70)
-		limit := req.GetInt("limit", 10)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "search_detections",
+		Description: "Search historical detection records by date, species name/code, and minimum confidence. Use this to answer questions about a specific day, date range, or species across history. For the latest activity use get_recent_detections instead. Dates must be YYYY-MM-DD.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args SearchDetectionsArgs) (*mcp.CallToolResult, any, error) {
+		limit := args.Limit
+		if limit <= 0 {
+			limit = 10
+		}
 		if limit > 25 {
 			limit = 25
 		}
-
-		results, err := api.SearchDetections(ctx, date, species, minConf, limit)
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Search failed: %v", err)), nil
+		minConf := 0.70
+		if args.MinConfidence != nil {
+			minConf = *args.MinConfidence
+		}
+		if minConf < 0.0 || minConf > 1.0 {
+			return toolError("min_confidence must be between 0.0 and 1.0")
 		}
 
-		return mcp.NewToolResultText(formatEnvelope(results)), nil
+		results, err := api.SearchDetections(ctx, args.Date, args.Species, minConf, limit)
+		if err != nil {
+			return toolError(fmt.Sprintf("Search failed: %v", err))
+		}
+
+		return toolText(formatEnvelope(results))
 	})
 
 	// 3. get_detection_detail
-	detailTool := mcp.NewTool("get_detection_detail",
-		mcp.WithDescription("Get comprehensive details for a single detection by its numeric ID (obtained from get_recent_detections or search_detections): weather conditions at detection time, confidence score, and audio clip URL. Use after an interesting detection ID has been identified."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-		mcp.WithInteger("id",
-			mcp.Required(),
-			mcp.Description("Numeric detection ID, as returned by get_recent_detections or search_detections"),
-		),
-	)
-
-	s.AddTool(detailTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		id, err := req.RequireInt("id")
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_detection_detail",
+		Description: "Get comprehensive details for a single detection by its numeric ID (obtained from get_recent_detections or search_detections): weather conditions at detection time, confidence score, and audio clip URL. Use after an interesting detection ID has been identified.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args DetectionDetailArgs) (*mcp.CallToolResult, any, error) {
+		if args.ID <= 0 {
+			return toolError(fmt.Sprintf("invalid detection id: %d", args.ID))
 		}
 
-		detail, err := api.GetDetectionDetail(ctx, id)
+		detail, err := api.GetDetectionDetail(ctx, args.ID)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to get detection %d: %v", id, err)), nil
+			return toolError(fmt.Sprintf("Failed to get detection %d: %v", args.ID, err))
 		}
 
-		return mcp.NewToolResultText(formatEnvelope(detail)), nil
+		return toolText(formatEnvelope(detail))
 	})
 
 	// 4. get_today_summary
-	summaryTool := mcp.NewTool("get_today_summary",
-		mcp.WithDescription("Get an aggregate summary of today's observatory activity: per-species detection counts plus first and last heard times. Use for daily briefings or 'what happened today' questions."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-	)
-
-	s.AddTool(summaryTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		summary, err := api.GetSpeciesSummary(ctx)
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_today_summary",
+		Description: "Get an aggregate summary of today's (or a specified date's) observatory activity: per-species detection counts plus first and last heard times. Uses BirdNET-Go's daily analytics endpoint with graceful fallback to the overall species summary on older instances.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args TodaySummaryArgs) (*mcp.CallToolResult, any, error) {
+		summary, err := api.GetDailySummary(ctx, args.Date)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to fetch species summary: %v", err)), nil
+			return toolError(fmt.Sprintf("Failed to fetch species summary: %v", err))
 		}
 
 		// Cap summary list if large
@@ -167,124 +206,83 @@ func RegisterTools(s *server.MCPServer, api *client.BirdNETClient) {
 			summary = summary[:20]
 		}
 
-		return mcp.NewToolResultText(formatEnvelope(summary)), nil
+		return toolText(formatEnvelope(summary))
 	})
 
 	// 5. get_new_arrivals
-	arrivalsTool := mcp.NewTool("get_new_arrivals",
-		mcp.WithDescription("List species detected for the first time ever, or newly arrived this season/year. Use this to spot migration events, rare visitors, or new residents."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-	)
-
-	s.AddTool(arrivalsTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_new_arrivals",
+		Description: "List species detected for the first time ever, or newly arrived this season/year. Use this to spot migration events, rare visitors, or new residents.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyArgs) (*mcp.CallToolResult, any, error) {
 		arrivals, err := api.GetNewArrivals(ctx)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to fetch new arrivals: %v", err)), nil
+			return toolError(fmt.Sprintf("Failed to fetch new arrivals: %v", err))
 		}
 
 		if len(arrivals) > 20 {
 			arrivals = arrivals[:20]
 		}
 
-		return mcp.NewToolResultText(formatEnvelope(arrivals)), nil
+		return toolText(formatEnvelope(arrivals))
 	})
 
 	// 6. get_station_health
-	healthTool := mcp.NewTool("get_station_health",
-		mcp.WithDescription("Get real-time health telemetry for the monitoring station: audio stream state and ingest throughput, packet loss, and host uptime/CPU. Use this to diagnose a silent station or missing detections before other tools."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-	)
-
-	s.AddTool(healthTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		streams, err := api.GetStreamHealth(ctx)
-		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to get stream health: %v", err)), nil
-		}
-
-		sysInfo, _ := api.GetSystemInfo(ctx)
-
-		healthReport := map[string]any{
-			"streams": streams,
-			"system":  sysInfo,
-		}
-
-		return mcp.NewToolResultText(formatEnvelope(healthReport)), nil
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_station_health",
+		Description: "Run structured health diagnostics for the monitoring station: API reachability and latency, audio stream state and ingest throughput, host uptime/CPU, and clips file server reachability (including HTTP 403 permission diagnostics). Use this to diagnose a silent station or missing detections/clips before other tools.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyArgs) (*mcp.CallToolResult, any, error) {
+		diag := api.CheckHealth(ctx)
+		return toolText(formatEnvelope(diag))
 	})
 
 	// 7. get_audio_clip
-	clipTool := mcp.NewTool("get_audio_clip",
-		mcp.WithDescription("Resolve a detection's audio clip (.wav) into a full HTTP URL on the clips file server, for sharing or embedding in messages and web pages. The URL is only reachable from the same network as the clips server. Use get_audio_clip_base64 instead when the audio data must be returned inline to the model."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-		mcp.WithString("clip_name",
-			mcp.Required(),
-			mcp.Description("Clip file name exactly as returned in a detection record, e.g. 'sialia_sialis_96p_20260829T192351Z.wav'"),
-		),
-		mcp.WithString("detection_date",
-			mcp.Description("Detection date in YYYY-MM-DD format; used as a fallback to locate the clip's folder when the filename embeds no parseable date"),
-		),
-	)
-
-	s.AddTool(clipTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		clipName, err := req.RequireString("clip_name")
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_audio_clip",
+		Description: "Resolve a detection's audio clip (.wav) into a full HTTP URL on the clips file server, for sharing or embedding in messages and web pages. The URL is only reachable from the same network as the clips server. Use get_audio_clip_base64 instead when the audio data must be returned inline to the model.",
+		Annotations: readOnlyAnnotations(),
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args AudioClipArgs) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(args.ClipName) == "" {
+			return toolError("clip_name is required")
 		}
-		detectionDate := req.GetString("detection_date", "")
 
-		clipURL := client.ResolveClipURL(api.GetClipsBaseURL(), clipName, detectionDate)
+		clipURL := client.ResolveClipURL(api.GetClipsBaseURL(), args.ClipName, args.DetectionDate)
 		if clipURL == "" {
-			return mcp.NewToolResultError("Invalid or unsafe clip name provided"), nil
+			return toolError("Invalid or unsafe clip name provided")
 		}
 
 		resp := map[string]string{
-			"clip_name": clipName,
+			"clip_name": args.ClipName,
 			"url":       clipURL,
 			"format":    "audio/x-wav",
 			"notes":     "LAN-accessible URL. Download via curl/http and attach to Discord message.",
 		}
 
-		return mcp.NewToolResultText(formatEnvelope(resp)), nil
+		return toolText(formatEnvelope(resp))
 	})
 
 	// 8. get_audio_clip_base64
-	clipDataTool := mcp.NewTool("get_audio_clip_base64",
-		mcp.WithDescription("Download a detection's audio clip (.wav) and return it base64-encoded, for multimodal models that accept audio input directly. WARNING: a 15-second clip is roughly 350,000-500,000 tokens. Call sparingly for single-clip verification only — never inside high-frequency or scheduled workflows. Use get_audio_clip for a lightweight shareable URL instead."),
-		mcp.WithReadOnlyHintAnnotation(true),
-		mcp.WithDestructiveHintAnnotation(false),
-		mcp.WithIdempotentHintAnnotation(true),
-		mcp.WithString("clip_name",
-			mcp.Required(),
-			mcp.Description("Clip file name exactly as returned in a detection record, e.g. 'sialia_sialis_96p_20260829T192351Z.wav'"),
-		),
-		mcp.WithString("detection_date",
-			mcp.Description("Detection date in YYYY-MM-DD format; used as a fallback to locate the clip's folder when the filename embeds no parseable date"),
-		),
-	)
-
-	s.AddTool(clipDataTool, func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		clipName, err := req.RequireString("clip_name")
-		if err != nil {
-			return mcp.NewToolResultError(err.Error()), nil
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_audio_clip_base64",
+		Description: "Download a detection's audio clip (.wav) and return it base64-encoded, for multimodal models that accept audio input directly. WARNING: a 15-second clip is roughly 350,000-500,000 tokens. Call sparingly for single-clip verification only — never inside high-frequency or scheduled workflows. Use get_audio_clip for a lightweight shareable URL instead.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args AudioClipArgs) (*mcp.CallToolResult, any, error) {
+		if strings.TrimSpace(args.ClipName) == "" {
+			return toolError("clip_name is required")
 		}
-		detectionDate := req.GetString("detection_date", "")
 
 		// Download up to 2MB for base64 safety
-		data, err := api.DownloadClip(ctx, clipName, detectionDate, 2*1024*1024)
+		data, err := api.DownloadClip(ctx, args.ClipName, args.DetectionDate, MaxAudioBase64Bytes)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to fetch clip audio: %v", err)), nil
+			return toolError(fmt.Sprintf("Failed to fetch clip audio: %v", err))
 		}
 
 		encoded := base64.StdEncoding.EncodeToString(data)
-		clipURL := client.ResolveClipURL(api.GetClipsBaseURL(), clipName, detectionDate)
+		clipURL := client.ResolveClipURL(api.GetClipsBaseURL(), args.ClipName, args.DetectionDate)
 
 		resp := map[string]any{
-			"clip_name":  clipName,
+			"clip_name":  args.ClipName,
 			"url":        clipURL,
 			"mime_type":  "audio/x-wav",
 			"size_bytes": len(data),
@@ -294,9 +292,36 @@ func RegisterTools(s *server.MCPServer, api *client.BirdNETClient) {
 		// Don't envelope truncate the base64 audio data
 		b, err := json.Marshal(resp)
 		if err != nil {
-			return mcp.NewToolResultError(fmt.Sprintf("Failed to marshal audio payload: %v", err)), nil
+			return toolError(fmt.Sprintf("Failed to marshal audio payload: %v", err))
 		}
-		return mcp.NewToolResultText(string(b)), nil
+		return toolText(string(b))
+	})
+
+	// 9. get_species_accumulation
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_species_accumulation",
+		Description: "Fetch the biodiversity species accumulation (collector's) curve over time from BirdNET-Go analytics. Shows cumulative unique species heard by date to track richness trends and seasonal surges.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args SpeciesAccumulationArgs) (*mcp.CallToolResult, any, error) {
+		points, err := api.GetSpeciesAccumulation(ctx, args.Days)
+		if err != nil {
+			return toolError(fmt.Sprintf("Failed to fetch species accumulation: %v", err))
+		}
+
+		return toolText(formatEnvelope(points))
+	})
+
+	// 10. get_species_phenology
+	mcp.AddTool(s, &mcp.Tool{
+		Name:        "get_species_phenology",
+		Description: "Fetch seasonal arrival, presence, and departure phenology patterns from BirdNET-Go analytics. Optionally filter by species common name, scientific name, or 6-letter code.",
+		Annotations: readOnlyAnnotations(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest, args SpeciesPhenologyArgs) (*mcp.CallToolResult, any, error) {
+		items, err := api.GetSpeciesPhenology(ctx, args.Species)
+		if err != nil {
+			return toolError(fmt.Sprintf("Failed to fetch species phenology: %v", err))
+		}
+
+		return toolText(formatEnvelope(items))
 	})
 }
-

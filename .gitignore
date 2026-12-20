@@ -1,5 +1,5 @@
 # Binaries and build artifacts
-dist/
+/dist/
 /birdnet-mcp*
 *.exe
 *.dll

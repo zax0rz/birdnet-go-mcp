@@ -1,0 +1,92 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.zax0rz/birdnet-go-mcp",
+  "title": "BirdNET-Go MCP Server",
+  "description": "Model Context Protocol (MCP) server and CLI for BirdNET-Go bioacoustic observatories: live detections, species analytics, new arrivals, audio clips, and stream health.",
+  "repository": {
+    "url": "https://github.com/zax0rz/birdnet-go-mcp",
+    "source": "github"
+  },
+  "version": "1.1.0",
+  "packages": [
+    {
+      "registryType": "npm",
+      "identifier": "birdnet-go-mcp",
+      "version": "1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BIRDNET_BASE_URL",
+          "description": "Base URL for the BirdNET-Go REST API (default: http://localhost:8080)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "CLIPS_BASE_URL",
+          "description": "Base URL for the audio clips HTTP server (default: http://localhost:8091)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BIRDNET_USERNAME",
+          "description": "Optional HTTP Basic Auth username for BirdNET-Go",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BIRDNET_PASSWORD",
+          "description": "Optional HTTP Basic Auth password for BirdNET-Go",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "BIRDNET_AUTH_TOKEN",
+          "description": "Optional Bearer authorization token for BirdNET-Go",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    },
+    {
+      "registryType": "oci",
+      "identifier": "ghcr.io/zax0rz/birdnet-go-mcp:1.1.0",
+      "transport": {
+        "type": "stdio"
+      },
+      "environmentVariables": [
+        {
+          "name": "BIRDNET_BASE_URL",
+          "description": "Base URL for the BirdNET-Go REST API (default: http://localhost:8080)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "CLIPS_BASE_URL",
+          "description": "Base URL for the audio clips HTTP server (default: http://localhost:8091)",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BIRDNET_USERNAME",
+          "description": "Optional HTTP Basic Auth username for BirdNET-Go",
+          "isRequired": false,
+          "isSecret": false
+        },
+        {
+          "name": "BIRDNET_PASSWORD",
+          "description": "Optional HTTP Basic Auth password for BirdNET-Go",
+          "isRequired": false,
+          "isSecret": true
+        },
+        {
+          "name": "BIRDNET_AUTH_TOKEN",
+          "description": "Optional Bearer authorization token for BirdNET-Go",
+          "isRequired": false,
+          "isSecret": true
+        }
+      ]
+    }
+  ]
+}

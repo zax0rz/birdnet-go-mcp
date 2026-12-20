@@ -1,6 +1,6 @@
 {
   "name": "birdnet-go-mcp",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Model Context Protocol (MCP) server & CLI for BirdNET-Go bioacoustic observatories",
   "main": "bin/run.js",
   "bin": {

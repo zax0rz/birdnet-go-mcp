@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -12,6 +13,31 @@ import (
 	"strings"
 	"time"
 )
+
+type httpStatusError struct {
+	endpoint   string
+	statusCode int
+	body       string
+}
+
+func (e *httpStatusError) Error() string {
+	return fmt.Sprintf("api error from %s (status %d): %s", e.endpoint, e.statusCode, e.body)
+}
+
+func unmarshalSlice[T any](data []byte, label string) ([]T, error) {
+	var items []T
+	origErr := json.Unmarshal(data, &items)
+	if origErr == nil {
+		return items, nil
+	}
+	var wrapped struct {
+		Data []T `json:"data"`
+	}
+	if err := json.Unmarshal(data, &wrapped); err == nil && wrapped.Data != nil {
+		return wrapped.Data, nil
+	}
+	return nil, fmt.Errorf("failed to parse %s json: %w", label, origErr)
+}
 
 // BirdNETClient provides typed read-only access to BirdNET-Go v2 API
 type BirdNETClient struct {
@@ -105,7 +131,11 @@ func (c *BirdNETClient) get(ctx context.Context, endpoint string) ([]byte, error
 	}
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("api error from %s (status %d): %s", endpoint, resp.StatusCode, strings.TrimSpace(string(body)))
+		return nil, &httpStatusError{
+			endpoint:   endpoint,
+			statusCode: resp.StatusCode,
+			body:       strings.TrimSpace(string(body)),
+		}
 	}
 
 	return body, nil
@@ -327,4 +357,156 @@ func (c *BirdNETClient) GetSystemInfo(ctx context.Context) (*SystemInfo, error) 
 	}
 
 	return &info, nil
+}
+
+// GetDailySummary fetches per-species daily detection counts from /api/v2/analytics/species/daily.
+// If date (YYYY-MM-DD) is provided it is passed as ?date=. On older BirdNET-Go instances that
+// return HTTP 404 for this endpoint, it gracefully falls back to GetSpeciesSummary.
+func (c *BirdNETClient) GetDailySummary(ctx context.Context, date string) ([]DailySpeciesItem, error) {
+	endpoint := "/api/v2/analytics/species/daily"
+	if date != "" {
+		params := url.Values{}
+		params.Set("date", date)
+		endpoint = fmt.Sprintf("%s?%s", endpoint, params.Encode())
+	}
+
+	data, err := c.get(ctx, endpoint)
+	if err != nil {
+		var statusErr *httpStatusError
+		if errors.As(err, &statusErr) && statusErr.statusCode == http.StatusNotFound {
+			summary, fbErr := c.GetSpeciesSummary(ctx)
+			if fbErr != nil {
+				return nil, fbErr
+			}
+			items := make([]DailySpeciesItem, 0, len(summary))
+			for _, s := range summary {
+				items = append(items, DailySpeciesItem{
+					Date:           date,
+					ScientificName: s.ScientificName,
+					CommonName:     s.CommonName,
+					SpeciesCode:    s.SpeciesCode,
+					Count:          s.Count,
+					FirstHeard:     s.FirstHeard,
+					LastHeard:      s.LastHeard,
+					AvgConfidence:  s.AvgConfidence,
+					MaxConfidence:  s.MaxConfidence,
+					ThumbnailURL:   s.ThumbnailURL,
+				})
+			}
+			return items, nil
+		}
+		return nil, err
+	}
+
+	return unmarshalSlice[DailySpeciesItem](data, "daily summary")
+}
+
+// GetSpeciesAccumulation fetches the biodiversity species accumulation curve
+// from /api/v2/analytics/species/accumulation.
+func (c *BirdNETClient) GetSpeciesAccumulation(ctx context.Context, days int) ([]AccumulationPoint, error) {
+	endpoint := "/api/v2/analytics/species/accumulation"
+	if days > 0 {
+		params := url.Values{}
+		params.Set("days", strconv.Itoa(days))
+		endpoint = fmt.Sprintf("%s?%s", endpoint, params.Encode())
+	}
+
+	data, err := c.get(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+
+	return unmarshalSlice[AccumulationPoint](data, "species accumulation")
+}
+
+// GetSpeciesPhenology fetches seasonal arrival/departure patterns
+// from /api/v2/analytics/species/phenology.
+func (c *BirdNETClient) GetSpeciesPhenology(ctx context.Context, species string) ([]PhenologyItem, error) {
+	endpoint := "/api/v2/analytics/species/phenology"
+	if species != "" {
+		params := url.Values{}
+		params.Set("species", species)
+		endpoint = fmt.Sprintf("%s?%s", endpoint, params.Encode())
+	}
+
+	data, err := c.get(ctx, endpoint)
+	if err != nil {
+		return nil, err
+	}
+
+	return unmarshalSlice[PhenologyItem](data, "species phenology")
+}
+
+// CheckHealth probes both the BirdNET-Go API and the audio clips file server,
+// returning structured diagnostics including latency and actionable hints.
+func (c *BirdNETClient) CheckHealth(ctx context.Context) *HealthDiagnostic {
+	diag := &HealthDiagnostic{}
+
+	start := time.Now()
+	streams, streamErr := c.GetStreamHealth(ctx)
+	diag.APILatencyMs = time.Since(start).Milliseconds()
+
+	if streamErr != nil {
+		diag.APIError = streamErr.Error()
+	} else {
+		diag.APIReachable = true
+		diag.Streams = streams
+	}
+
+	if sysInfo, sysErr := c.GetSystemInfo(ctx); sysErr == nil {
+		diag.APIReachable = true
+		diag.System = sysInfo
+	}
+
+	c.probeClipsServer(ctx, diag)
+	return diag
+}
+
+func (c *BirdNETClient) probeClipsServer(ctx context.Context, diag *HealthDiagnostic) {
+	probe := func(method string) (*http.Response, error) {
+		req, err := http.NewRequestWithContext(ctx, method, c.clipsBaseURL+"/", nil)
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("User-Agent", "birdnet-go-mcp/1.0")
+		c.applyAuth(req)
+		return c.httpClient.Do(req)
+	}
+
+	resp, err := probe(http.MethodHead)
+	if err != nil {
+		diag.ClipsReachable = false
+		diag.ClipsError = fmt.Sprintf("failed to reach clips server at %s: %v", c.clipsBaseURL, err)
+		return
+	}
+	if resp.StatusCode == http.StatusMethodNotAllowed {
+		resp.Body.Close()
+		resp, err = probe(http.MethodGet)
+		if err != nil {
+			diag.ClipsReachable = false
+			diag.ClipsError = fmt.Sprintf("failed to reach clips server at %s: %v", c.clipsBaseURL, err)
+			return
+		}
+	}
+	defer resp.Body.Close()
+
+	diag.ClipsHTTPStatus = resp.StatusCode
+	switch {
+	case resp.StatusCode >= 200 && resp.StatusCode < 300:
+		diag.ClipsReachable = true
+	case resp.StatusCode == http.StatusForbidden:
+		diag.ClipsReachable = false
+		diag.ClipsError = fmt.Sprintf("clips server returned HTTP 403 Forbidden at %s", c.clipsBaseURL)
+		diag.ClipsHint = "HTTP 403 on the clips server is commonly a Caddy file-server permission trap: verify the Caddy process user has read and traverse permissions (chmod o+rX on the clips root and YYYY/MM subdirectories) and check file_server/browse directives."
+	case resp.StatusCode == http.StatusUnauthorized:
+		diag.ClipsReachable = false
+		diag.ClipsError = fmt.Sprintf("clips server returned HTTP 401 Unauthorized at %s", c.clipsBaseURL)
+		diag.ClipsHint = "Clips server requires authentication. Set BIRDNET_AUTH_TOKEN or BIRDNET_USERNAME/BIRDNET_PASSWORD."
+	case resp.StatusCode == http.StatusNotFound:
+		diag.ClipsReachable = true
+		diag.ClipsHint = "Clips server responded with HTTP 404 on '/'; this is normal if Caddy directory browsing is disabled while direct /YYYY/MM/<clip>.wav requests still succeed."
+	default:
+		diag.ClipsReachable = false
+		diag.ClipsError = fmt.Sprintf("clips server returned unexpected HTTP status %d at %s", resp.StatusCode, c.clipsBaseURL)
+	}
 }

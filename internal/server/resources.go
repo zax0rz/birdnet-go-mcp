@@ -4,71 +4,61 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
-
-	"github.com/mark3labs/mcp-go/mcp"
-	"github.com/mark3labs/mcp-go/server"
 )
 
-// RegisterResources registers standard birdnet:// resources
-func RegisterResources(s *server.MCPServer, api *client.BirdNETClient) {
+// RegisterResources registers standard birdnet:// resources.
+func RegisterResources(s *mcp.Server, api *client.BirdNETClient) {
 	// 1. birdnet://station/health
-	healthRes := mcp.NewResource(
-		"birdnet://station/health",
-		"Station Health & Telemetry",
-		mcp.WithResourceDescription("Real-time telemetry for the outdoor Pi Zero mic stream and BirdNET-Go detector"),
-		mcp.WithMIMEType("application/json"),
-	)
-	s.AddResource(healthRes, func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
-		streams, err := api.GetStreamHealth(ctx)
-		if err != nil {
-			return nil, fmt.Errorf("failed to fetch stream health: %w", err)
-		}
-		sysInfo, _ := api.GetSystemInfo(ctx)
-		healthReport := map[string]any{
-			"streams": streams,
-			"system":  sysInfo,
-		}
-
-		return []mcp.ResourceContents{
-			mcp.TextResourceContents{
-				URI:      "birdnet://station/health",
-				MIMEType: "application/json",
-				Text:     formatEnvelope(healthReport),
+	s.AddResource(&mcp.Resource{
+		URI:         "birdnet://station/health",
+		Name:        "Station Health & Telemetry",
+		Description: "Real-time diagnostics and telemetry for the BirdNET-Go API, audio streams, and clips server",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		diag := api.CheckHealth(ctx)
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      "birdnet://station/health",
+					MIMEType: "application/json",
+					Text:     formatEnvelope(diag),
+				},
 			},
 		}, nil
 	})
 
 	// 2. birdnet://detections/recent
-	recentRes := mcp.NewResource(
-		"birdnet://detections/recent",
-		"Recent Detections",
-		mcp.WithResourceDescription("The 10 most recent bird detections from the backyard observatory"),
-		mcp.WithMIMEType("application/json"),
-	)
-	s.AddResource(recentRes, func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+	s.AddResource(&mcp.Resource{
+		URI:         "birdnet://detections/recent",
+		Name:        "Recent Detections",
+		Description: "The 10 most recent bird detections from the backyard observatory",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		detections, err := api.GetRecentDetections(ctx, 10, 0.70, "")
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch recent detections: %w", err)
 		}
 
-		return []mcp.ResourceContents{
-			mcp.TextResourceContents{
-				URI:      "birdnet://detections/recent",
-				MIMEType: "application/json",
-				Text:     formatEnvelope(detections),
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      "birdnet://detections/recent",
+					MIMEType: "application/json",
+					Text:     formatEnvelope(detections),
+				},
 			},
 		}, nil
 	})
 
 	// 3. birdnet://species/summary
-	summaryRes := mcp.NewResource(
-		"birdnet://species/summary",
-		"Species Activity Summary",
-		mcp.WithResourceDescription("Aggregated species counts and first/last heard timestamps"),
-		mcp.WithMIMEType("application/json"),
-	)
-	s.AddResource(summaryRes, func(ctx context.Context, req mcp.ReadResourceRequest) ([]mcp.ResourceContents, error) {
+	s.AddResource(&mcp.Resource{
+		URI:         "birdnet://species/summary",
+		Name:        "Species Activity Summary",
+		Description: "Aggregated species counts and first/last heard timestamps",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		summary, err := api.GetSpeciesSummary(ctx)
 		if err != nil {
 			return nil, fmt.Errorf("failed to fetch species summary: %w", err)
@@ -77,11 +67,39 @@ func RegisterResources(s *server.MCPServer, api *client.BirdNETClient) {
 			summary = summary[:20]
 		}
 
-		return []mcp.ResourceContents{
-			mcp.TextResourceContents{
-				URI:      "birdnet://species/summary",
-				MIMEType: "application/json",
-				Text:     formatEnvelope(summary),
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      "birdnet://species/summary",
+					MIMEType: "application/json",
+					Text:     formatEnvelope(summary),
+				},
+			},
+		}, nil
+	})
+
+	// 4. birdnet://species/daily
+	s.AddResource(&mcp.Resource{
+		URI:         "birdnet://species/daily",
+		Name:        "Daily Species Summary",
+		Description: "Today's per-species detection counts with graceful fallback to the overall species summary",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		daily, err := api.GetDailySummary(ctx, "")
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch daily species summary: %w", err)
+		}
+		if len(daily) > 20 {
+			daily = daily[:20]
+		}
+
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      "birdnet://species/daily",
+					MIMEType: "application/json",
+					Text:     formatEnvelope(daily),
+				},
 			},
 		}, nil
 	})

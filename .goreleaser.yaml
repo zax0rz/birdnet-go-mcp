@@ -56,6 +56,24 @@ archives:
 checksum:
   name_template: "checksums.txt"
 
+brews:
+  - name: birdnet-go-mcp
+    repository:
+      owner: zax0rz
+      name: homebrew-tap
+      token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+    skip_upload: "{{ if .Env.HOMEBREW_TAP_GITHUB_TOKEN }}auto{{ else }}true{{ end }}"
+    directory: Formula
+    homepage: https://github.com/zax0rz/birdnet-go-mcp
+    description: Model Context Protocol (MCP) server & CLI for BirdNET-Go bioacoustic observatories
+    license: MIT
+    ids:
+      - default
+    test: |
+      system "#{bin}/birdnet-mcp", "version"
+    install: |
+      bin.install "birdnet-mcp"
+
 snapshot:
   version_template: "{{ incpatch .Version }}-next"
 
