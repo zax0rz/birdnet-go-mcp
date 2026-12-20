@@ -1,4 +1,4 @@
-FROM node:22-alpine AS web-builder
+FROM node:25-alpine AS web-builder
 WORKDIR /src
 COPY . .
 RUN if [ -f web/package.json ]; then \
