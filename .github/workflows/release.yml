@@ -98,6 +98,9 @@ jobs:
     name: Publish to NPM
     needs: goreleaser
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -105,7 +108,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '24'
           registry-url: 'https://registry.npmjs.org'
 
       - name: Sync package.json version from tag
@@ -115,12 +118,52 @@ jobs:
             npm version "$VERSION" --no-git-tag-version --allow-same-version
           fi
 
-      - name: Publish package
-        run: |
-          if [ -z "$NODE_AUTH_TOKEN" ]; then
-            echo "NPM_TOKEN is not configured in repository secrets; skipping npm publish."
-          else
-            npm publish --access public
-          fi
+      - name: Publish package (OIDC Trusted Publishing or NPM_TOKEN)
+        run: npm publish --provenance --access public
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  mcp-registry:
+    name: Publish to Official MCP Registry
+    needs: [goreleaser, docker, npm-publish]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Sync server.json version from tag
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -n "$VERSION" ]; then
+            python3 -c '
+          import json, sys
+          ver = sys.argv[1]
+          with open("server.json", "r", encoding="utf-8") as f:
+              data = json.load(f)
+          data["version"] = ver
+          for pkg in data.get("packages", []):
+              if pkg.get("registryType") == "npm":
+                  pkg["version"] = ver
+              elif pkg.get("registryType") == "oci":
+                  base = pkg["identifier"].split(":")[0]
+                  pkg["identifier"] = f"{base}:{ver}"
+          with open("server.json", "w", encoding="utf-8") as f:
+              json.dump(data, f, indent=2)
+              f.write("\n")
+          ' "$VERSION"
+          fi
+
+      - name: Download mcp-publisher CLI
+        run: |
+          set -euo pipefail
+          curl -fsSL "https://github.com/modelcontextprotocol/registry/releases/latest/download/mcp-publisher_linux_amd64.tar.gz" -o mcp-publisher.tar.gz
+          tar -xzf mcp-publisher.tar.gz mcp-publisher
+          chmod +x ./mcp-publisher
+
+      - name: Login & publish to MCP Registry (GitHub OIDC)
+        run: |
+          ./mcp-publisher login github-oidc
+          ./mcp-publisher publish

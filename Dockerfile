@@ -14,6 +14,7 @@ RUN apk add --no-cache ca-certificates && \
     CGO_ENABLED=0 go build -ldflags="-s -w" -o /birdnet-mcp ./cmd/birdnet-mcp
 
 FROM scratch
+LABEL io.modelcontextprotocol.server.name="io.github.zax0rz/birdnet-go-mcp"
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=builder /birdnet-mcp /usr/local/bin/birdnet-mcp
 USER 65534:65534
