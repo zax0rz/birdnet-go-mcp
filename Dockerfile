@@ -1,11 +1,11 @@
-FROM node:25-alpine AS web-builder
+FROM node:26-alpine AS web-builder
 WORKDIR /src
 COPY . .
 RUN if [ -f web/package.json ]; then \
       cd web && npm ci && npm run build && rm -rf node_modules; \
     fi
 
-FROM golang:1.26-alpine AS builder
+FROM golang:1.27-alpine AS builder
 WORKDIR /app
 COPY go.mod go.sum ./
 RUN go mod download
