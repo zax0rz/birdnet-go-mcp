@@ -263,8 +263,16 @@ birdnet-mcp mock --port 8080 --fail clip403   # simulate Caddy 403 permission er
 | `get_station_health` | *(none)* | Structured diagnostics: API reachability & latency, RTSP stream telemetry, host uptime, and clips file server probe (with Caddy `403` hint). |
 | `get_species_accumulation` | `days` (optional int) | Biodiversity species accumulation curve over time (`/api/v2/analytics/species/accumulation`). |
 | `get_species_phenology` | `species` (optional string) | Seasonal arrival and departure phenology (`/api/v2/analytics/species/phenology`). |
-| `get_audio_clip` | `clip_name` (required), `detection_date` | Resolves the accessible LAN URL for a `.wav` audio clip. |
-| `get_audio_clip_base64` | `clip_name` (required), `detection_date` | Downloads and base64-encodes the `.wav` clip (capped at 2MB, exempt from 8KB envelope). *Use sparingly: a 15s WAV is ~350k–500k multimodal tokens.* |
+| `get_audio_clip` | `detection_id` or `clip_name` (optional `detection_date` with name) | Resolve a station WAV URL by ID or a file-server URL by name. |
+| `get_audio_clip_base64` | `detection_id` or `clip_name` (optional `detection_date` with name) | Return native MCP audio/wav by ID (4 MiB max) or legacy base64 JSON by name (2 MiB max). |
+
+For stations serving WAV files at `/api/v2/audio/{id}`, call
+`get_audio_clip_base64` with `{"detection_id":42}` to listen directly in an
+audio-capable MCP client. The station handles authentication. No separate
+clips server is needed for this call. Use `get_audio_clip` with the same ID
+for a link. The recipient needs access to the station. The clips health
+check still reports the separate file server. Request individual recordings
+only when needed, since inline audio can be large.
 
 ### MCP Resources
 
