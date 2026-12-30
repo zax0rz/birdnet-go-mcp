@@ -38,6 +38,7 @@ func (c *BirdNETClient) DownloadDetectionAudio(ctx context.Context, id int) ([]b
 	}
 	c.applyAuth(req)
 	req.Header.Set("Accept", "audio/wav, audio/x-wav, application/octet-stream")
+	req.Header.Set("User-Agent", "birdnet-go-mcp/1.0")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
 		return nil, err

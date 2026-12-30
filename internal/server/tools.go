@@ -108,6 +108,9 @@ type AudioClipArgs struct {
 
 func (args AudioClipArgs) validate() error {
 	if args.DetectionID != nil {
+		if *args.DetectionID <= 0 {
+			return fmt.Errorf("detection_id must be positive")
+		}
 		if args.ClipName != "" || args.DetectionDate != "" {
 			return fmt.Errorf("detection_id cannot be combined with clip_name or detection_date")
 		}
