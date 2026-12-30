@@ -260,7 +260,7 @@ birdnet-mcp mock --port 8080 --fail clip403   # simulate Caddy 403 permission er
 | `get_detection_detail` | `id` (int, required) | Full metadata for a single detection: weather, confidence, and audio clip info. |
 | `get_today_summary` | `date` (optional `YYYY-MM-DD`) | Daily species detection summary via `/api/v2/analytics/species/daily` (with automatic fallback to cumulative summary on older BirdNET-Go versions). |
 | `get_new_arrivals` | *(none)* | Species detected for the first time ever or newly arrived this season/year. |
-| `get_station_health` | *(none)* | Structured diagnostics: API reachability & latency, RTSP stream telemetry, host uptime, and clips file server probe (with Caddy `403` hint). |
+| `get_station_health` | *(none)* | Structured diagnostics: API reachability & latency, RTSP stream telemetry, host uptime, clips file server probe (with Caddy `403` hint), and cached `birdnet-go-mcp` version/update status. |
 | `get_species_accumulation` | `days` (optional int) | Biodiversity species accumulation curve over time (`/api/v2/analytics/species/accumulation`). |
 | `get_species_phenology` | `species` (optional string) | Seasonal arrival and departure phenology (`/api/v2/analytics/species/phenology`). |
 | `get_audio_clip` | `detection_id` or `clip_name` (optional `detection_date` with name) | Resolve a station WAV URL by ID or a file-server URL by name. |
@@ -276,10 +276,11 @@ only when needed, since inline audio can be large.
 
 ### MCP Resources
 
-- `birdnet://station/health` — Live structured health & clips diagnostic snapshot.
+- `birdnet://station/health` — Live structured health, clips diagnostic, and MCP server update snapshot.
 - `birdnet://detections/recent` — The 10 most recent detections.
 - `birdnet://species/summary` — Cumulative species occurrence summary.
 - `birdnet://species/daily` — Today's per-species detection summary.
+- `birdnet://server/version` — Running `birdnet-go-mcp` version, install method, and cached (24h) update availability with upgrade command.
 
 ### MCP Prompts
 
@@ -301,7 +302,7 @@ Settings resolve in order: **CLI flags > Environment variables > `~/.config/bird
 | `BIRDNET_PASSWORD` | `--pass` | *(empty)* | Optional HTTP Basic Auth password |
 | `BIRDNET_AUTH_TOKEN` | `--token` | *(empty)* | Optional Bearer authorization token |
 | `REQUEST_TIMEOUT_SECONDS` | *(config/env)* | `5` | HTTP client timeout in seconds |
-| `BIRDNET_NO_UPDATE_CHECK` | *(env)* | *(unset)* | Set to `1` to disable CLI background update checks |
+| `BIRDNET_NO_UPDATE_CHECK` | *(env)* | *(unset)* | Set to `1` to disable CLI and MCP background update checks |
 | `BIRDNET_CONFIG_PATH` | *(env)* | OS config dir | Override path to `config.json` |
 
 ---

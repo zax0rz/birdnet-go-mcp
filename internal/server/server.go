@@ -6,6 +6,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
+	"github.com/zax0rz/birdnet-go-mcp/internal/updater"
 )
 
 const (
@@ -16,6 +17,10 @@ const (
 // NewServer builds and registers tools, resources, and prompts for birdnet-go-mcp
 // using the official Go MCP SDK.
 func NewServer(api *client.BirdNETClient, version string) *mcp.Server {
+	return newServerWithUpdateCheck(api, version, updater.CheckCached)
+}
+
+func newServerWithUpdateCheck(api *client.BirdNETClient, version string, checkFn updateCheckFunc) *mcp.Server {
 	if version == "" {
 		version = defaultServerVersion
 	}
@@ -26,8 +31,8 @@ func NewServer(api *client.BirdNETClient, version string) *mcp.Server {
 		Description: "BirdNET-Go Model Context Protocol server for Leopold and the birdz0rz observatory",
 	}, nil)
 
-	RegisterTools(s, api)
-	RegisterResources(s, api)
+	registerToolsWithVersion(s, api, version, checkFn)
+	registerResourcesWithVersion(s, api, version, checkFn)
 	RegisterPrompts(s, api)
 
 	return s

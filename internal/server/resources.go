@@ -6,15 +6,20 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
+	"github.com/zax0rz/birdnet-go-mcp/internal/updater"
 )
 
 // RegisterResources registers standard birdnet:// resources.
 func RegisterResources(s *mcp.Server, api *client.BirdNETClient) {
+	registerResourcesWithVersion(s, api, defaultServerVersion, updater.CheckCached)
+}
+
+func registerResourcesWithVersion(s *mcp.Server, api *client.BirdNETClient, version string, checkFn updateCheckFunc) {
 	// 1. birdnet://station/health
 	s.AddResource(&mcp.Resource{
 		URI:         "birdnet://station/health",
 		Name:        "Station Health & Telemetry",
-		Description: "Real-time diagnostics and telemetry for the BirdNET-Go API, audio streams, and clips server",
+		Description: "Real-time diagnostics and telemetry for the BirdNET-Go API, audio streams, clips server, and MCP server update status",
 		MIMEType:    "application/json",
 	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
 		diag := api.CheckHealth(ctx)
@@ -23,7 +28,10 @@ func RegisterResources(s *mcp.Server, api *client.BirdNETClient) {
 				{
 					URI:      "birdnet://station/health",
 					MIMEType: "application/json",
-					Text:     formatEnvelope(diag),
+					Text: formatEnvelope(&StationHealthResponse{
+						HealthDiagnostic: diag,
+						MCPServer:        resolveServerVersionInfo(ctx, version, checkFn),
+					}),
 				},
 			},
 		}, nil
@@ -99,6 +107,24 @@ func RegisterResources(s *mcp.Server, api *client.BirdNETClient) {
 					URI:      "birdnet://species/daily",
 					MIMEType: "application/json",
 					Text:     formatEnvelope(daily),
+				},
+			},
+		}, nil
+	})
+
+	// 5. birdnet://server/version
+	s.AddResource(&mcp.Resource{
+		URI:         "birdnet://server/version",
+		Name:        "MCP Server Version & Update Status",
+		Description: "Running birdnet-go-mcp version, install method, and cached (24h) update availability with upgrade command",
+		MIMEType:    "application/json",
+	}, func(ctx context.Context, _ *mcp.ReadResourceRequest) (*mcp.ReadResourceResult, error) {
+		return &mcp.ReadResourceResult{
+			Contents: []*mcp.ResourceContents{
+				{
+					URI:      "birdnet://server/version",
+					MIMEType: "application/json",
+					Text:     formatEnvelope(resolveServerVersionInfo(ctx, version, checkFn)),
 				},
 			},
 		}, nil
