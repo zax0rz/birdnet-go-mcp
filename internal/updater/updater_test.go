@@ -355,3 +355,71 @@ func TestMaybeCheckBackgroundCachingAndOptOut(t *testing.T) {
 		t.Fatalf("expected re-check after TTL, got %d calls", calls)
 	}
 }
+
+func TestCheckCachedStructuredAndFallback(t *testing.T) {
+	cacheFile := filepath.Join(t.TempDir(), "update-check.json")
+	now := time.Date(2026, 8, 29, 12, 0, 0, 0, time.UTC)
+	calls := 0
+
+	d := deps{
+		execPath:  func() (string, error) { return "/opt/homebrew/Cellar/birdnet-go-mcp/1.2.0/bin/birdnet-mcp", nil },
+		inDocker:  func() bool { return false },
+		cachePath: func() (string, error) { return cacheFile, nil },
+		now:       func() time.Time { return now },
+		checkFn: func(_ context.Context, cur string) (*CheckResult, error) {
+			calls++
+			return &CheckResult{
+				CurrentVersion:  cur,
+				LatestVersion:   "1.3.0",
+				UpdateAvailable: true,
+				ReleaseURL:      "https://github.com/zax0rz/birdnet-go-mcp/releases/tag/v1.3.0",
+				InstallMethod:   InstallHomebrew,
+				UpgradeCommand:  InstallHomebrew.UpgradeCommand(),
+			}, nil
+		},
+	}
+
+	// Opt-out returns local metadata without network call.
+	t.Setenv(EnvNoUpdateCheck, "1")
+	res := checkCachedWithDeps(context.Background(), "v1.2.0", d)
+	if res == nil || res.CurrentVersion != "1.2.0" || res.UpdateAvailable || res.InstallMethod != InstallHomebrew {
+		t.Fatalf("unexpected opt-out result: %+v", res)
+	}
+	if calls != 0 {
+		t.Fatalf("calls = %d, want 0", calls)
+	}
+
+	// Live check populates cache.
+	t.Setenv(EnvNoUpdateCheck, "")
+	res = checkCachedWithDeps(context.Background(), "1.2.0", d)
+	if !res.UpdateAvailable || res.LatestVersion != "1.3.0" || res.UpgradeCommand != "brew upgrade birdnet-go-mcp" {
+		t.Fatalf("unexpected live check result: %+v", res)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1", calls)
+	}
+
+	// Cache hit within 24h returns structured fields without calling checkFn.
+	now = now.Add(6 * time.Hour)
+	res = checkCachedWithDeps(context.Background(), "1.2.0", d)
+	if !res.UpdateAvailable || res.LatestVersion != "1.3.0" || res.ReleaseURL == "" || res.UpgradeCommand != "brew upgrade birdnet-go-mcp" {
+		t.Fatalf("unexpected cached result: %+v", res)
+	}
+	if calls != 1 {
+		t.Fatalf("calls = %d, want 1 (cached)", calls)
+	}
+
+	// Offline fallback after TTL still returns local version cleanly.
+	now = now.Add(24 * time.Hour)
+	d.checkFn = func(_ context.Context, _ string) (*CheckResult, error) {
+		calls++
+		return nil, errors.New("network unreachable")
+	}
+	res = checkCachedWithDeps(context.Background(), "1.2.0", d)
+	if res.UpdateAvailable || res.CurrentVersion != "1.2.0" || res.InstallMethod != InstallHomebrew {
+		t.Fatalf("unexpected offline fallback result: %+v", res)
+	}
+	if calls != 2 {
+		t.Fatalf("calls = %d, want 2", calls)
+	}
+}

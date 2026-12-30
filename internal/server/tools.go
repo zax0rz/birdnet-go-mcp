@@ -9,6 +9,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
+	"github.com/zax0rz/birdnet-go-mcp/internal/updater"
 )
 
 const (
@@ -132,6 +133,10 @@ type SpeciesPhenologyArgs struct {
 
 // RegisterTools registers all 10 read-only, parallel-safe tools on the MCP server.
 func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
+	registerToolsWithVersion(s, api, defaultServerVersion, updater.CheckCached)
+}
+
+func registerToolsWithVersion(s *mcp.Server, api *client.BirdNETClient, version string, checkFn updateCheckFunc) {
 	clipSem := make(chan struct{}, maxConcurrentClipDownloads)
 	// 1. get_recent_detections
 	mcp.AddTool(s, &mcp.Tool{
@@ -249,11 +254,14 @@ func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
 	// 6. get_station_health
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_station_health",
-		Description: "Run structured health diagnostics for the monitoring station: API reachability and latency, audio stream state and ingest throughput, host uptime/CPU, and clips file server reachability (including HTTP 403 permission diagnostics). Use this to diagnose a silent station or missing detections/clips before other tools.",
+		Description: "Run structured health diagnostics for the monitoring station: API reachability and latency, audio stream state and ingest throughput, host uptime/CPU, clips file server reachability (including HTTP 403 permission diagnostics), and cached birdnet-go-mcp version/update status. Use this to diagnose a silent station or missing detections/clips before other tools.",
 		Annotations: readOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, _ EmptyArgs) (*mcp.CallToolResult, any, error) {
 		diag := api.CheckHealth(ctx)
-		return toolText(formatEnvelope(diag))
+		return toolText(formatEnvelope(&StationHealthResponse{
+			HealthDiagnostic: diag,
+			MCPServer:        resolveServerVersionInfo(ctx, version, checkFn),
+		}))
 	})
 
 	// 7. get_audio_clip

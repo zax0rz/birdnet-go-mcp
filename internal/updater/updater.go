@@ -371,37 +371,61 @@ func applyWithDeps(ctx context.Context, currentVersion string, d deps) (*ApplyRe
 	return res, nil
 }
 
-// MaybeCheckBackground performs a cached (24h TTL) update check for interactive
-// CLI runs and returns a concise single-line notice if a newer version exists.
-// It honors BIRDNET_NO_UPDATE_CHECK=1 and never writes to stdout or stderr.
-func MaybeCheckBackground(ctx context.Context, currentVersion string) string {
-	return maybeCheckBackgroundWithDeps(ctx, currentVersion, defaultDeps())
+// CheckCached performs a cached (24h TTL) update check and returns structured
+// version and upgrade information. It honors BIRDNET_NO_UPDATE_CHECK=1 and
+// degrades gracefully to local version and install metadata on network errors.
+func CheckCached(ctx context.Context, currentVersion string) *CheckResult {
+	return checkCachedWithDeps(ctx, currentVersion, defaultDeps())
 }
 
-func maybeCheckBackgroundWithDeps(ctx context.Context, currentVersion string, d deps) string {
-	if strings.TrimSpace(os.Getenv(EnvNoUpdateCheck)) == "1" {
-		return ""
+func checkCachedWithDeps(ctx context.Context, currentVersion string, d deps) *CheckResult {
+	normCurrent := normalizeVersion(currentVersion)
+
+	var exePath string
+	if d.execPath != nil {
+		exePath, _ = d.execPath()
+	}
+	inDocker := false
+	if d.inDocker != nil {
+		inDocker = d.inDocker()
+	}
+	method := detectInstallMethod(exePath, inDocker)
+
+	base := &CheckResult{
+		CurrentVersion: normCurrent,
+		InstallMethod:  method,
+		UpgradeCommand: method.UpgradeCommand(),
 	}
 
-	normCurrent := normalizeVersion(currentVersion)
-	now := d.now()
+	if strings.TrimSpace(os.Getenv(EnvNoUpdateCheck)) == "1" {
+		return base
+	}
 
-	cachePath, err := d.cachePath()
-	if err == nil {
-		if entry, ok := readCache(cachePath); ok && now.Sub(entry.CheckedAt) < CacheTTL {
-			if entry.UpdateAvailable && isNewerVersion(entry.LatestVersion, normCurrent) {
-				exePath, _ := d.execPath()
-				method := detectInstallMethod(exePath, d.inDocker())
-				return formatNotice(normCurrent, entry.LatestVersion, method)
+	now := time.Now()
+	if d.now != nil {
+		now = d.now()
+	}
+
+	var cachePath string
+	if d.cachePath != nil {
+		if p, err := d.cachePath(); err == nil {
+			cachePath = p
+			if entry, ok := readCache(cachePath); ok && now.Sub(entry.CheckedAt) < CacheTTL {
+				base.LatestVersion = entry.LatestVersion
+				base.ReleaseURL = entry.ReleaseURL
+				base.UpdateAvailable = entry.UpdateAvailable && isNewerVersion(entry.LatestVersion, normCurrent)
+				return base
 			}
-			return ""
 		}
 	}
 
 	checkCtx, cancel := context.WithTimeout(ctx, backgroundCheckTimeout)
 	defer cancel()
 
-	var result *CheckResult
+	var (
+		result *CheckResult
+		err    error
+	)
 	if d.checkFn != nil {
 		result, err = d.checkFn(checkCtx, normCurrent)
 	} else {
@@ -418,10 +442,31 @@ func maybeCheckBackgroundWithDeps(ctx context.Context, currentVersion string, d 
 		_ = writeCache(cachePath, entry)
 	}
 
-	if err != nil || result == nil || !result.UpdateAvailable {
+	if err != nil || result == nil {
+		return base
+	}
+	if result.InstallMethod == "" {
+		result.InstallMethod = method
+	}
+	if result.UpgradeCommand == "" {
+		result.UpgradeCommand = result.InstallMethod.UpgradeCommand()
+	}
+	return result
+}
+
+// MaybeCheckBackground performs a cached (24h TTL) update check for interactive
+// CLI runs and returns a concise single-line notice if a newer version exists.
+// It honors BIRDNET_NO_UPDATE_CHECK=1 and never writes to stdout or stderr.
+func MaybeCheckBackground(ctx context.Context, currentVersion string) string {
+	return maybeCheckBackgroundWithDeps(ctx, currentVersion, defaultDeps())
+}
+
+func maybeCheckBackgroundWithDeps(ctx context.Context, currentVersion string, d deps) string {
+	res := checkCachedWithDeps(ctx, currentVersion, d)
+	if res == nil || !res.UpdateAvailable {
 		return ""
 	}
-	return formatNotice(normCurrent, result.LatestVersion, result.InstallMethod)
+	return formatNotice(res.CurrentVersion, res.LatestVersion, res.InstallMethod)
 }
 
 func formatNotice(current, latest string, method InstallMethod) string {

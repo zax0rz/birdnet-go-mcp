@@ -13,10 +13,12 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/zax0rz/birdnet-go-mcp/internal/client"
+	"github.com/zax0rz/birdnet-go-mcp/internal/updater"
 )
 
 func setupTestSession(t *testing.T, clipsStatus int, clipBytes []byte) (*mcp.ClientSession, func()) {
 	t.Helper()
+	t.Setenv(updater.EnvNoUpdateCheck, "1")
 
 	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -357,6 +359,7 @@ func TestResourcesAndPromptsEndToEnd(t *testing.T) {
 		"birdnet://detections/recent": false,
 		"birdnet://species/summary":   false,
 		"birdnet://species/daily":     false,
+		"birdnet://server/version":    false,
 	}
 	for _, r := range listRes.Resources {
 		if _, ok := wantURIs[r.URI]; ok {
@@ -436,5 +439,100 @@ func TestFormatEnvelopeCap(t *testing.T) {
 	}
 	if len(out) > MaxEnvelopeChars+200 {
 		t.Fatalf("capped output unexpectedly large: %d", len(out))
+	}
+}
+
+func TestServerVersionAndUpdateStatus(t *testing.T) {
+	apiSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v2/streams/health":
+			_ = json.NewEncoder(w).Encode([]client.StreamHealthItem{{Name: "mic", IsHealthy: true}})
+		case "/api/v2/system/info":
+			_ = json.NewEncoder(w).Encode(client.SystemInfo{Hostname: "birdnet-pi"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer apiSrv.Close()
+
+	apiClient := client.NewClient(apiSrv.URL, apiSrv.URL, 2*time.Second)
+
+	cases := []struct {
+		name           string
+		checkResult    *updater.CheckResult
+		wantUpgradeCmd string
+	}{
+		{
+			name: "standalone binary update available",
+			checkResult: &updater.CheckResult{
+				CurrentVersion:  "1.2.0",
+				LatestVersion:   "1.3.0",
+				UpdateAvailable: true,
+				InstallMethod:   updater.InstallBinary,
+				ReleaseURL:      "https://github.com/zax0rz/birdnet-go-mcp/releases/tag/v1.3.0",
+			},
+			wantUpgradeCmd: "birdnet-mcp update",
+		},
+		{
+			name: "homebrew update available",
+			checkResult: &updater.CheckResult{
+				CurrentVersion:  "1.2.0",
+				LatestVersion:   "1.3.0",
+				UpdateAvailable: true,
+				InstallMethod:   updater.InstallHomebrew,
+				UpgradeCommand:  updater.InstallHomebrew.UpgradeCommand(),
+				ReleaseURL:      "https://github.com/zax0rz/birdnet-go-mcp/releases/tag/v1.3.0",
+			},
+			wantUpgradeCmd: "brew upgrade birdnet-go-mcp",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := newServerWithUpdateCheck(apiClient, "1.2.0", func(_ context.Context, _ string) *updater.CheckResult {
+				return tc.checkResult
+			})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			st, ct := mcp.NewInMemoryTransports()
+			ss, err := srv.Connect(ctx, st, nil)
+			if err != nil {
+				t.Fatalf("server.Connect: %v", err)
+			}
+			defer ss.Close()
+			cs, err := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil).Connect(ctx, ct, nil)
+			if err != nil {
+				t.Fatalf("client.Connect: %v", err)
+			}
+			defer cs.Close()
+
+			// Check birdnet://server/version resource
+			rr, err := cs.ReadResource(ctx, &mcp.ReadResourceParams{URI: "birdnet://server/version"})
+			if err != nil || len(rr.Contents) != 1 {
+				t.Fatalf("ReadResource(birdnet://server/version) failed: err=%v res=%+v", err, rr)
+			}
+			var ver ServerVersionInfo
+			if err := json.Unmarshal([]byte(rr.Contents[0].Text), &ver); err != nil {
+				t.Fatalf("unmarshal ServerVersionInfo: %v", err)
+			}
+			if !ver.UpdateAvailable || ver.CurrentVersion != "1.2.0" || ver.LatestVersion != "1.3.0" || ver.UpgradeCommand != tc.wantUpgradeCmd {
+				t.Fatalf("unexpected ServerVersionInfo: %+v", ver)
+			}
+
+			// Check get_station_health includes mcp_server alongside station diagnostics
+			res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "get_station_health"})
+			if err != nil || res.IsError {
+				t.Fatalf("get_station_health failed: err=%v res=%+v", err, res)
+			}
+			var health StationHealthResponse
+			if err := json.Unmarshal([]byte(firstText(t, res)), &health); err != nil {
+				t.Fatalf("unmarshal StationHealthResponse: %v", err)
+			}
+			if !health.APIReachable || health.MCPServer == nil || !health.MCPServer.UpdateAvailable || health.MCPServer.UpgradeCommand != tc.wantUpgradeCmd {
+				t.Fatalf("unexpected StationHealthResponse: %+v (mcp_server=%+v)", health, health.MCPServer)
+			}
+		})
 	}
 }
