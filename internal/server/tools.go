@@ -101,8 +101,20 @@ type EmptyArgs struct{}
 
 // AudioClipArgs defines input parameters for get_audio_clip and get_audio_clip_base64.
 type AudioClipArgs struct {
-	ClipName      string `json:"clip_name" jsonschema:"Clip file name exactly as returned in a detection record, e.g. 'sialia_sialis_96p_20260829T192351Z.wav'"`
+	DetectionID   *int   `json:"detection_id,omitempty" jsonschema:"Positive station detection ID. Use instead of clip_name and detection_date to retrieve audio directly from BirdNET-Go."`
+	ClipName      string `json:"clip_name,omitempty" jsonschema:"Clip file name exactly as returned in a detection record, e.g. 'sialia_sialis_96p_20260829T192351Z.wav'"`
 	DetectionDate string `json:"detection_date,omitempty" jsonschema:"Detection date in YYYY-MM-DD format; used as a fallback to locate the clip's folder when the filename embeds no parseable date"`
+}
+
+func (args AudioClipArgs) validate() error {
+	if args.DetectionID != nil {
+		if args.ClipName != "" || args.DetectionDate != "" {
+			return fmt.Errorf("detection_id cannot be combined with clip_name or detection_date")
+		}
+	} else if strings.TrimSpace(args.ClipName) == "" {
+		return fmt.Errorf("provide detection_id or clip_name")
+	}
+	return nil
 }
 
 // SpeciesAccumulationArgs defines input parameters for get_species_accumulation.
@@ -244,13 +256,21 @@ func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
 	// 7. get_audio_clip
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_audio_clip",
-		Description: "Resolve a detection's audio clip (.wav) into a full HTTP URL on the clips file server, for sharing or embedding in messages and web pages. The URL is only reachable from the same network as the clips server. Use get_audio_clip_base64 instead when the audio data must be returned inline to the model.",
+		Description: "Resolve a WAV URL using detection_id on the station API or clip_name on the configured file server. Supply exactly one. Use get_audio_clip_base64 instead when the audio data must be returned inline to the model.",
 		Annotations: readOnlyAnnotations(),
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args AudioClipArgs) (*mcp.CallToolResult, any, error) {
-		if strings.TrimSpace(args.ClipName) == "" {
-			return toolError("clip_name is required")
+		if err := args.validate(); err != nil {
+			return toolError(err.Error())
 		}
-
+		if args.DetectionID != nil {
+			endpoint, err := api.DetectionAudioURL(*args.DetectionID)
+			if err != nil {
+				return toolError(err.Error())
+			}
+			return toolText(formatEnvelope(map[string]any{
+				"detection_id": *args.DetectionID, "url": endpoint, "format": "audio/wav",
+			}))
+		}
 		clipURL := client.ResolveClipURL(api.GetClipsBaseURL(), args.ClipName, args.DetectionDate)
 		if clipURL == "" {
 			return toolError("Invalid or unsafe clip name provided")
@@ -269,15 +289,17 @@ func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
 	// 8. get_audio_clip_base64
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "get_audio_clip_base64",
-		Description: "Download a detection's audio clip (.wav) and return it base64-encoded, for multimodal models that accept audio input directly. WARNING: a 15-second clip is roughly 350,000-500,000 tokens. Call sparingly for single-clip verification only — never inside high-frequency or scheduled workflows. Use get_audio_clip for a lightweight shareable URL instead.",
+		Description: "Use detection_id for native MCP WAV audio from BirdNET-Go (4 MiB maximum), or clip_name for legacy base64 JSON from the clips server. Supply exactly one. WARNING: a 15-second clip is roughly 350,000-500,000 tokens. Call sparingly for single-clip verification only — never inside high-frequency or scheduled workflows. Use get_audio_clip for a lightweight shareable URL instead.",
 		Annotations: readOnlyAnnotations(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest, args AudioClipArgs) (*mcp.CallToolResult, any, error) {
 		clipName := strings.TrimSpace(args.ClipName)
-		if clipName == "" {
-			return toolError("clip_name is required")
+		if err := args.validate(); err != nil {
+			return toolError(err.Error())
 		}
-		if !strings.HasSuffix(strings.ToLower(clipName), ".wav") {
-			return toolError("clip_name must be a .wav audio file")
+		if args.DetectionID == nil {
+			if !strings.HasSuffix(strings.ToLower(clipName), ".wav") {
+				return toolError("clip_name must be a .wav audio file")
+			}
 		}
 
 		select {
@@ -287,6 +309,15 @@ func RegisterTools(s *mcp.Server, api *client.BirdNETClient) {
 			return toolError("request cancelled while waiting for clip download slot")
 		}
 
+		if args.DetectionID != nil {
+			data, err := api.DownloadDetectionAudio(ctx, *args.DetectionID)
+			if err != nil {
+				return toolError(fmt.Sprintf("Failed to fetch station audio: %v", err))
+			}
+			return &mcp.CallToolResult{Content: []mcp.Content{
+				&mcp.AudioContent{MIMEType: "audio/wav", Data: data},
+			}}, nil, nil
+		}
 		// Download up to 2MB for base64 safety
 		data, err := api.DownloadClip(ctx, clipName, args.DetectionDate, MaxAudioBase64Bytes)
 		if err != nil {
